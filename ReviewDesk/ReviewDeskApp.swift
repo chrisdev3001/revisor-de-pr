@@ -169,7 +169,8 @@ struct ReviewDeskView: View {
                                         PullRequestRow(
                                             item: item,
                                             showStatusColumns: true,
-                                            showsUpdatedDate: showsUpdated
+                                            showsUpdatedDate: showsUpdated,
+                                            showsApproveButton: true
                                         )
                                     }
                                 } header: {
@@ -187,7 +188,8 @@ struct ReviewDeskView: View {
                                         PullRequestRow(
                                             item: item,
                                             showStatusColumns: true,
-                                            showsUpdatedDate: showsUpdated
+                                            showsUpdatedDate: showsUpdated,
+                                            showsApproveButton: true
                                         )
                                     }
                                 } header: {
@@ -212,7 +214,8 @@ struct ReviewDeskView: View {
                             PullRequestRow(
                                 item: item,
                                 showStatusColumns: showStatusColumns,
-                                showsUpdatedDate: showsUpdated
+                                showsUpdatedDate: showsUpdated,
+                                showsApproveButton: true
                             )
                         }
                         .overlay(alignment: .top) {
@@ -547,6 +550,20 @@ private struct PullRequestFilterBar: View {
     }
 }
 
+enum PullRequestReviewURL {
+    static func submitReviewURL(for pullRequestUrl: URL) -> URL {
+        guard var components = URLComponents(url: pullRequestUrl, resolvingAgainstBaseURL: false) else {
+            return pullRequestUrl
+        }
+        let basePath = components.path.hasSuffix("/")
+            ? String(components.path.dropLast())
+            : components.path
+        components.path = basePath.hasSuffix("/files") ? basePath : "\(basePath)/files"
+        components.fragment = "submit-review"
+        return components.url ?? pullRequestUrl
+    }
+}
+
 private struct PullRequestTableHeader: View {
     var body: some View {
         HStack(spacing: 12) {
@@ -556,6 +573,8 @@ private struct PullRequestTableHeader: View {
                 .frame(width: 68, alignment: .center)
             Text("Approve")
                 .frame(width: 60, alignment: .center)
+            Text("Acción")
+                .frame(width: 88, alignment: .center)
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
@@ -569,6 +588,7 @@ private struct PullRequestRow: View {
     let item: PullRequestItem
     var showStatusColumns: Bool = false
     var showsUpdatedDate: Bool = false
+    var showsApproveButton: Bool = false
 
     private var displayedDateText: String {
         if showStatusColumns {
@@ -666,6 +686,22 @@ private struct PullRequestRow: View {
                             EmptyView()
                         }
                     }
+            }
+
+            if showsApproveButton {
+                Button {
+                    NSWorkspace.shared.open(
+                        PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
+                    )
+                } label: {
+                    Label("Aprobar", systemImage: "checkmark.seal")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 80)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(width: 88, alignment: .center)
+                .help("Abrir «Submit review» de esta PR en GitHub")
             }
         }
         .padding(.vertical, 4)

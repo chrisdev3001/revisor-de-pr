@@ -46,3 +46,26 @@ final class ApprovalSearchTests: XCTestCase {
         )
     }
 }
+
+final class PullRequestReviewURLTests: XCTestCase {
+    func testAppendsFilesAndSubmitReviewAnchor() {
+        let url = URL(string: "https://github.com/acme/project/pull/2145")!
+        XCTAssertEqual(
+            PullRequestReviewURL.submitReviewURL(for: url).absoluteString,
+            "https://github.com/acme/project/pull/2145/files#submit-review"
+        )
+    }
+
+    func testHandlesTrailingSlashAndExistingFilesSuffix() {
+        let withSlash = URL(string: "https://github.com/acme/project/pull/2145/")!
+        let withFiles = URL(string: "https://github.com/acme/project/pull/2145/files")!
+        XCTAssertEqual(
+            PullRequestReviewURL.submitReviewURL(for: withSlash).absoluteString,
+            "https://github.com/acme/project/pull/2145/files#submit-review"
+        )
+        XCTAssertEqual(
+            PullRequestReviewURL.submitReviewURL(for: withFiles).absoluteString,
+            "https://github.com/acme/project/pull/2145/files#submit-review"
+        )
+    }
+}
