@@ -276,6 +276,71 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [3, 4, 2])
     }
 
+    func testFindingsSummarizeCountsResolvedAndRepliedTeammateThreadsAndExcludesAuthorAndBots() {
+        let threads = [
+            // Resuelto sin respuesta -> corregido
+            ReviewThreadInfo(rootAuthorLogin: "myuser", rootAuthorIsBot: false, isResolved: true, commentCount: 1),
+            // No resuelto pero con respuesta -> corregido
+            ReviewThreadInfo(rootAuthorLogin: "teammate", rootAuthorIsBot: false, isResolved: false, commentCount: 2),
+            // Resuelto y con respuesta -> corregido (no cuenta doble)
+            ReviewThreadInfo(rootAuthorLogin: "teammate2", rootAuthorIsBot: false, isResolved: true, commentCount: 3),
+            // Pendiente (ni resuelto ni respondido)
+            ReviewThreadInfo(rootAuthorLogin: "myuser", rootAuthorIsBot: false, isResolved: false, commentCount: 1),
+            // Del autor de la PR -> se ignora
+            ReviewThreadInfo(rootAuthorLogin: "PR-Author", rootAuthorIsBot: false, isResolved: false, commentCount: 1),
+            // De un bot (por tipo o sufijo) -> se ignora
+            ReviewThreadInfo(rootAuthorLogin: "copilot", rootAuthorIsBot: true, isResolved: false, commentCount: 1),
+            ReviewThreadInfo(rootAuthorLogin: "sonarcloud[bot]", rootAuthorIsBot: false, isResolved: false, commentCount: 1)
+        ]
+
+        let partial = PullRequestFindings.summarize(threads: threads, pullRequestAuthor: "pr-author")
+        XCTAssertEqual(partial, PullRequestFindings(total: 4, resolved: 3))
+        XCTAssertEqual(partial?.summaryText, "4 minors / 3 corregidos")
+        XCTAssertEqual(partial?.isAllResolved, false)
+
+        let allDone = PullRequestFindings.summarize(
+            threads: [
+                ReviewThreadInfo(rootAuthorLogin: "myuser", rootAuthorIsBot: false, isResolved: true, commentCount: 1),
+                ReviewThreadInfo(rootAuthorLogin: "teammate", rootAuthorIsBot: false, isResolved: false, commentCount: 2)
+            ],
+            pullRequestAuthor: "pr-author"
+        )
+        XCTAssertEqual(allDone, PullRequestFindings(total: 2, resolved: 2))
+        XCTAssertEqual(allDone?.summaryText, "2 minors / 2 corregidos")
+        XCTAssertEqual(allDone?.isAllResolved, true)
+
+        let single = PullRequestFindings(total: 1, resolved: 1)
+        XCTAssertEqual(single.summaryText, "1 minor / 1 corregido")
+        XCTAssertTrue(single.isAllResolved)
+
+        XCTAssertNil(PullRequestFindings.summarize(
+            threads: [
+                ReviewThreadInfo(rootAuthorLogin: "pr-author", rootAuthorIsBot: false, isResolved: false, commentCount: 1),
+                ReviewThreadInfo(rootAuthorLogin: "dependabot[bot]", rootAuthorIsBot: true, isResolved: false, commentCount: 1)
+            ],
+            pullRequestAuthor: "pr-author"
+        ))
+    }
+
+    func testFindingsFallbackFromRestInlineCommentsTracksRepliesPerThread() {
+        let reviewer = GitHubUser(login: "myuser", type: "User")
+        let author = GitHubUser(login: "pr-author", type: "User")
+        let bot = GitHubUser(login: "review-bot", type: "Bot")
+
+        let comments = [
+            GitHubComment(id: 10, inReplyToId: nil, user: reviewer),
+            GitHubComment(id: 11, inReplyToId: 10, user: author),
+            GitHubComment(id: 20, inReplyToId: nil, user: reviewer),
+            GitHubComment(id: 30, inReplyToId: nil, user: author),
+            GitHubComment(id: 40, inReplyToId: nil, user: bot)
+        ]
+
+        let summary = PullRequestFindings.summarize(inlineComments: comments, pullRequestAuthor: "pr-author")
+        XCTAssertEqual(summary, PullRequestFindings(total: 2, resolved: 1))
+        XCTAssertEqual(summary?.summaryText, "2 minors / 1 corregido")
+        XCTAssertEqual(summary?.isAllResolved, false)
+    }
+
     private func item(
         number: Int = 42,
         state: String = "open",
@@ -287,6 +352,7 @@ final class CandidateFilterTests: XCTestCase {
         hasMyActivity: Bool = false,
         hasMyComments: Bool = false,
         myApprovalStatus: MyApprovalStatus = .none,
+        findings: PullRequestFindings? = nil,
         approvalDate: Date? = nil,
         humanReviewCount: Int = 0,
         title: String = "Improve behavior",
@@ -324,6 +390,7 @@ final class CandidateFilterTests: XCTestCase {
             hasMyComments: hasMyComments,
             latestMyCommentUrl: nil,
             myApprovalStatus: myApprovalStatus,
+            findings: findings,
             approvalDate: approvalDate,
             humanReviewCount: humanReviewCount,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,

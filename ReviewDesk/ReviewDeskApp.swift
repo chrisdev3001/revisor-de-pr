@@ -10,7 +10,7 @@ struct ReviewDeskApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .frame(minWidth: 850, minHeight: 540)
+                .frame(minWidth: 960, minHeight: 540)
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -569,6 +569,8 @@ private struct PullRequestTableHeader: View {
         HStack(spacing: 12) {
             Text("Pull Request")
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Hallazgos")
+                .frame(width: 176, alignment: .leading)
             Text("Comentada")
                 .frame(width: 68, alignment: .center)
             Text("Approve")
@@ -599,6 +601,16 @@ private struct PullRequestRow: View {
             return item.pullRequest.createdAt.formatted(date: .abbreviated, time: .omitted)
         }
         return item.date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private var findingsHelpText: String {
+        guard let findings = item.findings else {
+            return "Sin hallazgos en hilos de review"
+        }
+        if findings.isAllResolved {
+            return "Todos los hallazgos están resueltos o respondidos"
+        }
+        return "\(findings.resolved) de \(findings.total) hallazgos resueltos o respondidos"
     }
 
     var body: some View {
@@ -653,6 +665,26 @@ private struct PullRequestRow: View {
             .buttonStyle(.plain)
 
             if showStatusColumns {
+                HStack(spacing: 5) {
+                    if let findings = item.findings {
+                        Text(findings.summaryText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(findings.isAllResolved ? .primary : .secondary)
+                            .lineLimit(1)
+                        if findings.isAllResolved {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        }
+                    } else {
+                        Text("—")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(width: 176, alignment: .leading)
+                .help(findingsHelpText)
+
                 Color.clear
                     .frame(width: 68, height: 24)
                     .overlay {
@@ -1368,6 +1400,65 @@ struct CandidateFilter: Equatable {
     }
 }
 
+struct ReviewThreadInfo: Equatable {
+    let rootAuthorLogin: String?
+    let rootAuthorIsBot: Bool
+    let isResolved: Bool
+    let commentCount: Int
+}
+
+struct PullRequestFindings: Equatable {
+    let total: Int
+    let resolved: Int
+
+    var isAllResolved: Bool {
+        total > 0 && resolved >= total
+    }
+
+    var summaryText: String {
+        let minorLabel = total == 1 ? "minor" : "minors"
+        let resolvedLabel = resolved == 1 ? "corregido" : "corregidos"
+        return "\(total) \(minorLabel) / \(resolved) \(resolvedLabel)"
+    }
+
+    static func summarize(
+        threads: [ReviewThreadInfo],
+        pullRequestAuthor: String
+    ) -> PullRequestFindings? {
+        let teammateThreads = threads.filter { thread in
+            if thread.rootAuthorIsBot { return false }
+            if let login = thread.rootAuthorLogin {
+                if login.lowercased().hasSuffix("[bot]") { return false }
+                if login.caseInsensitiveCompare(pullRequestAuthor) == .orderedSame { return false }
+            }
+            return true
+        }
+        guard !teammateThreads.isEmpty else { return nil }
+        let resolvedCount = teammateThreads.filter { $0.isResolved || $0.commentCount > 1 }.count
+        return PullRequestFindings(total: teammateThreads.count, resolved: resolvedCount)
+    }
+
+    static func summarize(
+        inlineComments: [GitHubComment],
+        pullRequestAuthor: String
+    ) -> PullRequestFindings? {
+        let repliesByRootId = Dictionary(grouping: inlineComments.compactMap { comment -> Int? in
+            comment.inReplyToId
+        }) { $0 }
+        let roots = inlineComments.filter { $0.inReplyToId == nil }
+        let threads = roots.map { root in
+            let replyCount = root.id.flatMap { repliesByRootId[$0]?.count } ?? 0
+            return ReviewThreadInfo(
+                rootAuthorLogin: root.user?.login,
+                rootAuthorIsBot: root.user?.type == "Bot",
+                isResolved: false,
+                commentCount: 1 + replyCount
+            )
+        }
+        return summarize(threads: threads, pullRequestAuthor: pullRequestAuthor)
+    }
+}
+
 struct PullRequestItem: Identifiable {
     let pullRequest: PullRequest
     let repository: String
@@ -1376,6 +1467,7 @@ struct PullRequestItem: Identifiable {
     let hasMyComments: Bool
     let latestMyCommentUrl: URL?
     let myApprovalStatus: MyApprovalStatus
+    let findings: PullRequestFindings?
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -1640,11 +1732,21 @@ struct GitHubReview: Decodable {
     }
 }
 struct GitHubComment: Decodable {
+    let id: Int?
+    let inReplyToId: Int?
     let user: GitHubUser?
     let htmlUrl: URL?
     let createdAt: Date?
 
-    init(user: GitHubUser?, htmlUrl: URL? = nil, createdAt: Date? = nil) {
+    init(
+        id: Int? = nil,
+        inReplyToId: Int? = nil,
+        user: GitHubUser?,
+        htmlUrl: URL? = nil,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.inReplyToId = inReplyToId
         self.user = user
         self.htmlUrl = htmlUrl
         self.createdAt = createdAt
@@ -1731,6 +1833,51 @@ enum ApprovalSearch {
 private struct GitHubStatus: Decodable {
     let state: CIStatus
     let totalCount: Int
+}
+
+private struct GraphQLReviewThreadsResponse: Decodable {
+    struct DataPayload: Decodable {
+        struct Repository: Decodable {
+            struct PullRequestNode: Decodable {
+                struct Connection: Decodable {
+                    struct PageInfo: Decodable {
+                        let hasNextPage: Bool
+                        let endCursor: String?
+                    }
+                    struct ThreadNode: Decodable {
+                        struct CommentsConnection: Decodable {
+                            struct CommentNode: Decodable {
+                                struct Author: Decodable {
+                                    let login: String
+                                    let typename: String?
+
+                                    enum CodingKeys: String, CodingKey {
+                                        case login
+                                        case typename = "__typename"
+                                    }
+                                }
+                                let author: Author?
+                            }
+                            let totalCount: Int
+                            let nodes: [CommentNode?]
+                        }
+                        let isResolved: Bool
+                        let comments: CommentsConnection
+                    }
+                    let pageInfo: PageInfo
+                    let nodes: [ThreadNode?]
+                }
+                let reviewThreads: Connection
+            }
+            let pullRequest: PullRequestNode?
+        }
+        let repository: Repository?
+    }
+    struct GraphQLError: Decodable {
+        let message: String
+    }
+    let data: DataPayload?
+    let errors: [GraphQLError]?
 }
 
 private struct GitHubClient: Sendable {
@@ -1881,6 +2028,26 @@ private struct GitHubClient: Sendable {
             by: login,
             currentHead: currentHead
         )
+        let belongsInCommented = isOpen && (hasActivity || hasMyComments || myApprovalStatus != .none)
+        let findings: PullRequestFindings?
+        if belongsInCommented && !codeComments.isEmpty {
+            do {
+                let threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
+                findings = PullRequestFindings.summarize(
+                    threads: threads,
+                    pullRequestAuthor: pull.user.login
+                )
+            } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
+                throw error
+            } catch {
+                findings = PullRequestFindings.summarize(
+                    inlineComments: codeComments,
+                    pullRequestAuthor: pull.user.login
+                )
+            }
+        } else {
+            findings = nil
+        }
         let latestMyReview = pullReviews
             .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
             .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
@@ -1910,6 +2077,7 @@ private struct GitHubClient: Sendable {
             hasMyComments: hasMyComments,
             latestMyCommentUrl: latestMyCommentUrl,
             myApprovalStatus: myApprovalStatus,
+            findings: findings,
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
@@ -1920,6 +2088,80 @@ private struct GitHubClient: Sendable {
                 $0.login.caseInsensitiveCompare(login) == .orderedSame
             } ?? false
         )
+    }
+
+    private func fetchReviewThreads(
+        owner: String,
+        repository: String,
+        number: Int
+    ) async throws -> [ReviewThreadInfo] {
+        // Consulta GraphQL de solo lectura: la API REST no expone `isResolved` en hilos de review.
+        let query = """
+        query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              reviewThreads(first: 100, after: $cursor) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  isResolved
+                  comments(first: 1) {
+                    totalCount
+                    nodes {
+                      author {
+                        login
+                        __typename
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """
+        var threads: [ReviewThreadInfo] = []
+        var cursor: String? = nil
+
+        while true {
+            var variables: [String: Any] = [
+                "owner": owner,
+                "name": repository,
+                "number": number
+            ]
+            if let cursor {
+                variables["cursor"] = cursor
+            }
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "query": query,
+                "variables": variables
+            ])
+            let (data, _) = try await postGraphQL(payload)
+            let response = try JSONDecoder().decode(GraphQLReviewThreadsResponse.self, from: data)
+            if let firstError = response.errors?.first, response.data?.repository?.pullRequest == nil {
+                throw GitHubError.server(GitHubErrorDetails(statusCode: 200, message: firstError.message))
+            }
+            guard let connection = response.data?.repository?.pullRequest?.reviewThreads else {
+                break
+            }
+            for node in connection.nodes.compactMap({ $0 }) {
+                let author = node.comments.nodes.compactMap({ $0 }).first?.author
+                threads.append(ReviewThreadInfo(
+                    rootAuthorLogin: author?.login,
+                    rootAuthorIsBot: author?.typename == "Bot",
+                    isResolved: node.isResolved,
+                    commentCount: node.comments.totalCount
+                ))
+            }
+            if connection.pageInfo.hasNextPage, let nextCursor = connection.pageInfo.endCursor {
+                cursor = nextCursor
+            } else {
+                break
+            }
+        }
+        return threads
     }
 
     private func fetchCommitStatus(
@@ -2006,6 +2248,7 @@ private struct GitHubClient: Sendable {
             hasMyComments: false,
             latestMyCommentUrl: nil,
             myApprovalStatus: .approved,
+            findings: nil,
             approvalDate: approvalDate,
             humanReviewCount: 0,
             hasCurrentHeadReviewByMe: false,
@@ -2021,6 +2264,23 @@ private struct GitHubClient: Sendable {
         let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
         let (data, _) = try await send(ApprovalSearch.path(query: query, perPage: 1))
         return try decode(SearchResult.self, from: data).totalCount > 0
+    }
+
+    private func postGraphQL(_ body: Data) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: "/graphql", relativeTo: baseURL) else { throw GitHubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw GitHubError.from(http, body: data)
+        }
+        return (data, http)
     }
 
     private func send(_ path: String) async throws -> (Data, HTTPURLResponse) {
