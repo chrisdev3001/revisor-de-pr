@@ -215,7 +215,8 @@ struct ReviewDeskView: View {
                                 item: item,
                                 showStatusColumns: showStatusColumns,
                                 showsUpdatedDate: showsUpdated,
-                                showsApproveButton: true
+                                showsApproveButton: true,
+                                highlightsVisited: isCandidates
                             )
                         }
                         .overlay(alignment: .top) {
@@ -587,10 +588,16 @@ private struct PullRequestTableHeader: View {
 }
 
 private struct PullRequestRow: View {
+    @EnvironmentObject private var model: ReviewDeskModel
     let item: PullRequestItem
     var showStatusColumns: Bool = false
     var showsUpdatedDate: Bool = false
     var showsApproveButton: Bool = false
+    var highlightsVisited: Bool = false
+
+    private var isVisited: Bool {
+        highlightsVisited && model.visitedPullRequests.contains(item.pullRequest.htmlUrl.absoluteString)
+    }
 
     private var displayedDateText: String {
         if showStatusColumns {
@@ -616,6 +623,7 @@ private struct PullRequestRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Button {
+                model.markVisited(item.pullRequest.htmlUrl)
                 NSWorkspace.shared.open(item.pullRequest.htmlUrl)
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -722,6 +730,7 @@ private struct PullRequestRow: View {
 
             if showsApproveButton {
                 Button {
+                    model.markVisited(item.pullRequest.htmlUrl)
                     NSWorkspace.shared.open(
                         PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
                     )
@@ -737,6 +746,16 @@ private struct PullRequestRow: View {
             }
         }
         .padding(.vertical, 4)
+        .padding(.horizontal, highlightsVisited ? 8 : 0)
+        .background(
+            isVisited ? Color.cyan.opacity(0.15) : .clear,
+            in: RoundedRectangle(cornerRadius: 6)
+        )
+        // Un click fuera de los botones de la fila quita la marca de visitada.
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isVisited { model.unmarkVisited(item.pullRequest.htmlUrl) }
+        }
     }
 }
 
@@ -902,6 +921,7 @@ enum SettingsKey {
     static let ignoredAuthors = "ignoredAuthors"
     static let blockingLabels = "blockingLabels"
     static let blockingTitleTerms = "blockingTitleTerms"
+    static let visitedPullRequests = "visitedPullRequests"
 }
 
 /// URLs de la API de GitHub: GitHub.com o GitHub Enterprise Server.
@@ -1011,6 +1031,10 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var notice: String?
     @Published var candidateFilter = CandidateFilter()
     @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+    /// URL de las PR que ya he abierto desde la app, como los enlaces visitados.
+    @Published private(set) var visitedPullRequests = Set(
+        UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
+    )
     /// PR aprobadas por mí, por número. Puede incluir aprobaciones anteriores a
     /// `approvalsLoadedSince`, que no se muestran hasta cargar su mes.
     @Published private(set) var approvals: [Int: PullRequestItem] = [:]
@@ -1333,6 +1357,16 @@ final class ReviewDeskModel: ObservableObject {
     }
 
     /// Aplica las reglas de Ajustes a las PR ya cargadas, sin volver a pedirlas.
+    func markVisited(_ url: URL) {
+        guard visitedPullRequests.insert(url.absoluteString).inserted else { return }
+        UserDefaults.standard.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
+    }
+
+    func unmarkVisited(_ url: URL) {
+        guard visitedPullRequests.remove(url.absoluteString) != nil else { return }
+        UserDefaults.standard.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
+    }
+
     func applyRules() {
         let rules = ReviewRules.load()
         guard pullRequests.contains(where: { $0.rules != rules }) else { return }
