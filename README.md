@@ -13,7 +13,10 @@ peticiones `GET`; abrir una PR se delega al navegador predeterminado.
 - **Aprobadas**: PR con una review tuya `APPROVED`, agrupadas por mes. Al
   abrir se carga el mes actual; al llegar al final de la lista se carga el mes
   anterior (scroll infinito). La fecha mostrada es `submitted_at` de tu última
-  aprobación, incluso si la PR ya se cerró o fusionó.
+  aprobación, incluso si la PR ya se cerró o fusionó. **Actualizar** vuelve a
+  empezar por el mes actual. Estas filas no muestran CI: se obtienen con la
+  búsqueda de GitHub, que no lo incluye y tiene un límite propio de unas 30
+  consultas por minuto.
 
 Los cambios posteriores a una review permiten recomendar una re-review; un
 `CHANGES_REQUESTED` sobre el head actual la deja fuera. Los resultados sin
@@ -44,6 +47,10 @@ xcodebuild -project ReviewDesk.xcodeproj -scheme ReviewDesk \
   -destination 'platform=macOS,arch=arm64' test
 ```
 
+Para un solo test, añade por ejemplo
+`-only-testing:ReviewDeskTests/ApprovalSearchTests`. Los archivos nuevos deben
+añadirse al proyecto de Xcode (`project.pbxproj`) para que se compilen.
+
 ## Token y permisos
 
 Crea un token fine-grained (prefijo `github_pat_`) para el propietario y
@@ -53,11 +60,15 @@ repositorio configurados con:
 - **Commit statuses: Read**
 - **Metadata: Read** (GitHub lo incluye automáticamente)
 
-También se puede usar un PAT clásico, como el que uses con tu MCP de GitHub,
-introduciéndolo manualmente en la app; la app no accede a las credenciales del
-MCP. Para repositorios privados, el scope `repo` normalmente es necesario, pero
-**no es de solo lectura**: también permite escritura y puede abarcar otros
-repositorios accesibles. A pesar de ello, esta app solo realiza lecturas.
+También se puede usar un PAT clásico. Para repositorios privados basta con el
+scope `repo`, pero **no es de solo lectura**: también permite escritura y puede
+abarcar otros repositorios accesibles. A pesar de ello, esta app solo realiza
+lecturas. Si la organización usa SSO, tras crearlo pulsa **Configure SSO** →
+**Authorize** junto al token; sin ese paso GitHub responde 403.
+
+La app no accede a las credenciales de otras herramientas: un MCP de GitHub
+conectado por OAuth no tiene un token que se pueda copiar, así que crea uno
+propio.
 
 Al abrir la app: si no hay token guardado, o GitHub lo rechaza (401), se
 muestra la pantalla de conexión; después, un indicador de carga con el progreso;
@@ -66,7 +77,9 @@ guardarlo, así que un token rechazado no sustituye al anterior.
 
 La app lee el Llavero una sola vez por ejecución. Como el build local se firma
 *ad hoc* (sin certificado), cada recompilación cambia la firma y macOS vuelve a
-pedir permiso una vez: elige **Permitir siempre**.
+pedir permiso (con la contraseña del Mac) una vez: elige **Permitir siempre**.
+Para que deje de pedirlo tras cada compilación, firma con tu equipo personal
+gratuito de Xcode (**Signing & Capabilities** → **Team**).
 
 El token se conserva solo en el Llavero; eliminarlo de la app no lo revoca en
 GitHub. La organización puede bloquear PAT clásicos o exigir autorización SSO.
