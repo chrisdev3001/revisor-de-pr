@@ -27,8 +27,18 @@ confirmados.
 
 1. Abre `ReviewDesk.xcodeproj` en Xcode.
 2. Selecciona el esquema `ReviewDesk` y ejecuta con **Run**.
-3. En **Ajustes**, configura propietario/repositorio e introduce un PAT
-   fine-grained o clásico. El token se guarda en el Llavero de macOS.
+3. En la pantalla de conexión (o en **Ajustes**) configura:
+   - **URL de la API**: `https://api.github.com` para GitHub.com, o
+     `https://<tu-servidor>/api/v3` para GitHub Enterprise Server. Solo https.
+   - **Propietario / repositorio**: no hay valores por defecto.
+   - **Token**: un PAT fine-grained o clásico. Se guarda en el Llavero de macOS.
+
+En **Ajustes** también se editan las reglas de «Para revisar» (listas separadas
+por comas, sin distinguir mayúsculas): autores ignorados (por defecto
+`dependabot[bot], renovate[bot]`), etiquetas que bloquean (`blocked,
+do-not-review, wip, hold`) y textos de título que bloquean (`wip, do not
+merge`). Se aplican al cerrar Ajustes, sin recargar. La configuración se guarda
+en las preferencias de la app (`UserDefaults`); el token, solo en el Llavero.
 
 Para compilar por terminal de desarrollo:
 

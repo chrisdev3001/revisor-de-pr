@@ -341,6 +341,15 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(summary?.isAllResolved, false)
     }
 
+    func testCustomRulesReplaceTheDefaultExclusions() {
+        let rules = ReviewRules(ignoredAuthors: ["release-bot"], blockingLabels: ["needs-design"], blockingTitleTerms: ["[skip]"])
+        XCTAssertTrue(item(authorLogin: "dependabot[bot]").with(rules: rules).isCandidate)
+        XCTAssertFalse(item(authorLogin: "Release-Bot").with(rules: rules).isCandidate)
+        XCTAssertFalse(item(labels: [GitHubLabel(name: "Needs-Design")]).with(rules: rules).isCandidate)
+        XCTAssertFalse(item(title: "Bump [SKIP] version").with(rules: rules).isCandidate)
+        XCTAssertTrue(item(title: "WIP: draft idea").with(rules: rules).isCandidate)
+    }
+
     private func item(
         number: Int = 42,
         state: String = "open",

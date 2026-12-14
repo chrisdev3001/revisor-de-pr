@@ -741,6 +741,7 @@ private struct PullRequestRow: View {
 }
 
 private struct SettingsView: View {
+    @EnvironmentObject private var model: ReviewDeskModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -753,9 +754,48 @@ private struct SettingsView: View {
                     .keyboardShortcut(.cancelAction)
             }
             ConnectionForm(onConnected: { dismiss() })
+            Divider()
+            ReviewRulesForm()
         }
         .padding(24)
         .frame(width: 520)
+        .onDisappear { model.applyRules() }
+    }
+}
+
+/// Reglas de «Para revisar» editables: autores ignorados y bloqueos por
+/// etiqueta o título. Se aplican al cerrar Ajustes, sin volver a cargar.
+private struct ReviewRulesForm: View {
+    @AppStorage(SettingsKey.ignoredAuthors) private var ignoredAuthors = ReviewRules.defaultIgnoredAuthors
+    @AppStorage(SettingsKey.blockingLabels) private var blockingLabels = ReviewRules.defaultBlockingLabels
+    @AppStorage(SettingsKey.blockingTitleTerms) private var blockingTitleTerms = ReviewRules.defaultBlockingTitleTerms
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Reglas de «Para revisar»")
+                .font(.headline)
+            LabeledContent("Autores ignorados") {
+                TextField("dependabot[bot], renovate[bot]", text: $ignoredAuthors)
+            }
+            LabeledContent("Etiquetas que bloquean") {
+                TextField("blocked, wip, hold", text: $blockingLabels)
+            }
+            LabeledContent("Títulos que bloquean") {
+                TextField("wip, do not merge", text: $blockingTitleTerms)
+            }
+            HStack {
+                Text("Separados por comas; no distingue mayúsculas. Los títulos bloquean si contienen el texto.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Restaurar") {
+                    ignoredAuthors = ReviewRules.defaultIgnoredAuthors
+                    blockingLabels = ReviewRules.defaultBlockingLabels
+                    blockingTitleTerms = ReviewRules.defaultBlockingTitleTerms
+                }
+            }
+        }
+        .textFieldStyle(.roundedBorder)
     }
 }
 
@@ -764,17 +804,33 @@ private struct SettingsView: View {
 /// rechaza, el token anterior del Llavero no se sustituye.
 private struct ConnectionForm: View {
     @EnvironmentObject private var model: ReviewDeskModel
-    @AppStorage("repositoryOwner") private var owner = "acme"
-    @AppStorage("repositoryName") private var repository = "project"
+    @AppStorage(SettingsKey.apiBaseURL) private var apiBaseURL = GitHubAPI.defaultBaseURL
+    @AppStorage(SettingsKey.owner) private var owner = ""
+    @AppStorage(SettingsKey.repository) private var repository = ""
     @State private var token = ""
     var onConnected: () -> Void = {}
 
     private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isAPIURLValid: Bool { GitHubAPI.baseURL(from: apiBaseURL) != nil }
+    private var isConfigured: Bool {
+        isAPIURLValid
+            && !owner.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            LabeledContent("URL de la API") {
+                TextField(GitHubAPI.defaultBaseURL, text: $apiBaseURL)
+            }
+            .textFieldStyle(.roundedBorder)
+            Text(isAPIURLValid
+                 ? "GitHub.com: \(GitHubAPI.defaultBaseURL). GitHub Enterprise Server: https://<tu-servidor>/api/v3."
+                 : "La URL debe empezar por https:// (p. ej. \(GitHubAPI.defaultBaseURL)).")
+                .font(.caption)
+                .foregroundStyle(isAPIURLValid ? Color.secondary : Color.red)
             HStack {
-                TextField("Propietario", text: $owner)
+                TextField("Propietario u organización", text: $owner)
                 Text("/")
                 TextField("Repositorio", text: $repository)
             }
@@ -820,7 +876,7 @@ private struct ConnectionForm: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.isBusy || (trimmedToken.isEmpty && !model.canUseStoredToken))
+                .disabled(model.isBusy || !isConfigured || (trimmedToken.isEmpty && !model.canUseStoredToken))
             }
         }
     }
@@ -834,6 +890,111 @@ enum AppPhase: Equatable {
     static func afterFailure(_ error: Error, hasLoadedData: Bool) -> AppPhase {
         if (error as? GitHubError)?.isUnauthorized == true { return .setup }
         return hasLoadedData ? .ready : .setup
+    }
+}
+
+/// Claves de la configuración guardada en UserDefaults. El token no está
+/// aquí: se guarda solo en el Llavero.
+enum SettingsKey {
+    static let apiBaseURL = "apiBaseURL"
+    static let owner = "repositoryOwner"
+    static let repository = "repositoryName"
+    static let ignoredAuthors = "ignoredAuthors"
+    static let blockingLabels = "blockingLabels"
+    static let blockingTitleTerms = "blockingTitleTerms"
+}
+
+/// URLs de la API de GitHub: GitHub.com o GitHub Enterprise Server.
+enum GitHubAPI {
+    static let defaultBaseURL = "https://api.github.com"
+
+    /// URL base normalizada (sin barra final). Solo https, para no enviar el
+    /// token sin cifrar.
+    static func baseURL(from text: String) -> URL? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty,
+              url.query == nil, url.fragment == nil else { return nil }
+        return url
+    }
+
+    /// Ruta relativa (`/user`) o URL absoluta (enlace `next` de la paginación).
+    /// Una URL absoluta solo se acepta en el mismo host: el token no sale de él.
+    static func url(for path: String, base: URL) -> URL? {
+        if path.hasPrefix("/") { return URL(string: base.absoluteString + path) }
+        guard let url = URL(string: path), url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == base.host?.lowercased() else { return nil }
+        return url
+    }
+
+    /// GitHub.com: `<base>/graphql`. Enterprise Server: `/api/v3` → `/api/graphql`.
+    static func graphQLURL(base: URL) -> URL? {
+        let text = base.absoluteString
+        if text.hasSuffix("/api/v3") { return URL(string: String(text.dropLast(3)) + "/graphql") }
+        return URL(string: text + "/graphql")
+    }
+}
+
+/// Configuración de conexión leída de UserDefaults.
+struct ConnectionSettings: Equatable {
+    let baseURL: URL
+    let owner: String
+    let repository: String
+
+    /// Identifica lo cargado: cambiar servidor o repositorio reinicia los datos.
+    var key: String { "\(baseURL.absoluteString)|\(owner)/\(repository)" }
+
+    static func load(from defaults: UserDefaults = .standard) throws -> ConnectionSettings {
+        let text = defaults.string(forKey: SettingsKey.apiBaseURL) ?? GitHubAPI.defaultBaseURL
+        guard let baseURL = GitHubAPI.baseURL(from: text) else { throw ConfigurationError.invalidAPIURL }
+        let owner = (defaults.string(forKey: SettingsKey.owner) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let repository = (defaults.string(forKey: SettingsKey.repository) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !owner.isEmpty, !repository.isEmpty else { throw ConfigurationError.missingRepository }
+        return ConnectionSettings(baseURL: baseURL, owner: owner, repository: repository)
+    }
+}
+
+enum ConfigurationError: LocalizedError, Equatable {
+    case invalidAPIURL, missingRepository
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidAPIURL: "La URL de la API no es válida: debe empezar por https://."
+        case .missingRepository: "Indica el propietario y el repositorio en Ajustes."
+        }
+    }
+}
+
+/// Reglas configurables de «Para revisar». Valores en minúsculas.
+struct ReviewRules: Equatable {
+    static let defaultIgnoredAuthors = "dependabot[bot], renovate[bot]"
+    static let defaultBlockingLabels = "blocked, do-not-review, wip, hold"
+    static let defaultBlockingTitleTerms = "wip, do not merge"
+    static let `default` = ReviewRules(
+        ignoredAuthors: list(defaultIgnoredAuthors),
+        blockingLabels: list(defaultBlockingLabels),
+        blockingTitleTerms: list(defaultBlockingTitleTerms)
+    )
+
+    var ignoredAuthors: [String]
+    var blockingLabels: [String]
+    var blockingTitleTerms: [String]
+
+    static func list(_ text: String) -> [String] {
+        text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    static func load(from defaults: UserDefaults = .standard) -> ReviewRules {
+        ReviewRules(
+            ignoredAuthors: list(defaults.string(forKey: SettingsKey.ignoredAuthors) ?? defaultIgnoredAuthors),
+            blockingLabels: list(defaults.string(forKey: SettingsKey.blockingLabels) ?? defaultBlockingLabels),
+            blockingTitleTerms: list(defaults.string(forKey: SettingsKey.blockingTitleTerms) ?? defaultBlockingTitleTerms)
+        )
     }
 }
 
@@ -924,10 +1085,17 @@ final class ReviewDeskModel: ObservableObject {
             errorMessage = error.localizedDescription
             return false
         }
+        let settings: ConnectionSettings
+        do {
+            settings = try ConnectionSettings.load()
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
         isVerifying = true
         errorMessage = nil
         do {
-            _ = try await GitHubClient(token: candidate).currentUser()
+            _ = try await GitHubClient(token: candidate, baseURL: settings.baseURL).currentUser()
         } catch {
             isVerifying = false
             errorMessage = error.localizedDescription
@@ -1037,15 +1205,16 @@ final class ReviewDeskModel: ObservableObject {
     func loadOlderApprovals() async {
         guard let token, !tokenRejected, let login, let since = approvalsLoadedSince,
               hasMoreApprovals, !isLoadingOlderApprovals, !isLoading,
-              loadedRepository == "\(repositoryOwner)/\(repositoryName)" else { return }
+              let settings = try? ConnectionSettings.load(),
+              loadedRepository == settings.key else { return }
         let generation = approvalsGeneration
-        let (owner, name) = (repositoryOwner, repositoryName)
+        let (owner, name) = (settings.owner, settings.repository)
         let monthStart = Calendar.current.date(byAdding: .month, value: -1, to: since)!
         isLoadingOlderApprovals = true
         approvalsError = nil
         defer { isLoadingOlderApprovals = false }
         do {
-            let client = GitHubClient(token: token)
+            let client = GitHubClient(token: token, baseURL: settings.baseURL)
             let result = try await client.approvals(
                 owner: owner, repository: name, login: login, from: monthStart, before: since
             )
@@ -1096,7 +1265,15 @@ final class ReviewDeskModel: ObservableObject {
             isLoading = false
             progress = nil
         }
-        let configuredRepository = "\(repositoryOwner)/\(repositoryName)"
+        let settings: ConnectionSettings
+        do {
+            settings = try ConnectionSettings.load()
+        } catch {
+            errorMessage = error.localizedDescription
+            phase = .setup
+            return
+        }
+        let configuredRepository = settings.key
         if let loadedRepository, loadedRepository != configuredRepository {
             pullRequests = []
             lastUpdated = nil
@@ -1106,23 +1283,24 @@ final class ReviewDeskModel: ObservableObject {
         }
         if pullRequests.isEmpty { phase = .loading }
         do {
-            let client = GitHubClient(token: token)
+            let client = GitHubClient(token: token, baseURL: settings.baseURL)
             let result = try await client.load(
-                owner: repositoryOwner,
-                repository: repositoryName,
+                owner: settings.owner,
+                repository: settings.repository,
                 onProgress: { [weak self] done, total in self?.progress = (done, total) }
             )
             // Aprobadas: al actualizar se vuelve a empezar por el mes actual.
             let currentMonth = ApprovalSearch.startOfMonth(.now)
             let approved = try await client.approvals(
-                owner: repositoryOwner, repository: repositoryName, login: result.login,
+                owner: settings.owner, repository: settings.repository, login: result.login,
                 from: currentMonth, before: nil
             )
             resetApprovals()
             login = result.login
             merge(approvals: approved.items)
             approvalsLoadedSince = currentMonth
-            pullRequests = result.items
+            let rules = ReviewRules.load()
+            pullRequests = result.items.map { $0.with(rules: rules) }
             reconcileCandidateFilter()
             loadedRepository = configuredRepository
             lastUpdated = .now
@@ -1154,11 +1332,12 @@ final class ReviewDeskModel: ObservableObject {
         }
     }
 
-    private var repositoryOwner: String {
-        UserDefaults.standard.string(forKey: "repositoryOwner") ?? "acme"
-    }
-    private var repositoryName: String {
-        UserDefaults.standard.string(forKey: "repositoryName") ?? "project"
+    /// Aplica las reglas de Ajustes a las PR ya cargadas, sin volver a pedirlas.
+    func applyRules() {
+        let rules = ReviewRules.load()
+        guard pullRequests.contains(where: { $0.rules != rules }) else { return }
+        pullRequests = pullRequests.map { $0.with(rules: rules) }
+        reconcileCandidateFilter()
     }
 }
 
@@ -1475,8 +1654,15 @@ struct PullRequestItem: Identifiable {
     let hasFixesAfterReview: Bool
     let hasOtherCurrentHeadApproval: Bool
     let isReviewRequested: Bool
+    var rules: ReviewRules = .default
 
     var id: Int { pullRequest.number }
+
+    func with(rules: ReviewRules) -> PullRequestItem {
+        var copy = self
+        copy.rules = rules
+        return copy
+    }
     var date: Date { approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
     var belongsInCommented: Bool {
@@ -1485,7 +1671,7 @@ struct PullRequestItem: Identifiable {
     var isOtherAuthorsOpenPullRequest: Bool {
         pullRequest.state == "open"
             && pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) != .orderedSame
-            && !["dependabot[bot]", "renovate[bot]"].contains(pullRequest.user.login.lowercased())
+            && !rules.ignoredAuthors.contains(pullRequest.user.login.lowercased())
     }
     var isUnreviewedOpenPullRequest: Bool {
         isOtherAuthorsOpenPullRequest && !hasMyActivity && !hasMyComments && myApprovalStatus == .none
@@ -1536,7 +1722,7 @@ struct PullRequestItem: Identifiable {
               !hasCurrentHeadReviewByMe,
               !changesRequestedOnCurrentHead,
               approvalDate == nil,
-              !Self.isBlocked(pullRequest) else { return false }
+              !Self.isBlocked(pullRequest, rules: rules) else { return false }
         return true
     }
 
@@ -1544,10 +1730,9 @@ struct PullRequestItem: Identifiable {
         isCandidate(draftFilter: .readyOnly)
     }
 
-    static func isBlocked(_ pullRequest: PullRequest) -> Bool {
-        let blockedLabels = Set(["blocked", "do-not-review", "wip", "hold"])
-        return pullRequest.labels.contains { blockedLabels.contains($0.name.lowercased()) }
-            || ["wip", "do not merge"].contains { pullRequest.title.localizedCaseInsensitiveContains($0) }
+    static func isBlocked(_ pullRequest: PullRequest, rules: ReviewRules = .default) -> Bool {
+        pullRequest.labels.contains { rules.blockingLabels.contains($0.name.lowercased()) }
+            || rules.blockingTitleTerms.contains { pullRequest.title.localizedCaseInsensitiveContains($0) }
     }
 
     static func hasComments(
@@ -1882,7 +2067,7 @@ private struct GraphQLReviewThreadsResponse: Decodable {
 
 private struct GitHubClient: Sendable {
     let token: String
-    private let baseURL = URL(string: "https://api.github.com")!
+    let baseURL: URL
     private static let maxConcurrentPulls = 6
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
@@ -2267,7 +2452,7 @@ private struct GitHubClient: Sendable {
     }
 
     private func postGraphQL(_ body: Data) async throws -> (Data, HTTPURLResponse) {
-        guard let url = URL(string: "/graphql", relativeTo: baseURL) else { throw GitHubError.invalidURL }
+        guard let url = GitHubAPI.graphQLURL(base: baseURL) else { throw GitHubError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = body
@@ -2284,7 +2469,7 @@ private struct GitHubClient: Sendable {
     }
 
     private func send(_ path: String) async throws -> (Data, HTTPURLResponse) {
-        guard let url = URL(string: path, relativeTo: baseURL) else { throw GitHubError.invalidURL }
+        guard let url = GitHubAPI.url(for: path, base: baseURL) else { throw GitHubError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

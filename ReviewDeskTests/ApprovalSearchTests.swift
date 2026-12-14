@@ -69,3 +69,56 @@ final class PullRequestReviewURLTests: XCTestCase {
         )
     }
 }
+
+final class ConfigurationTests: XCTestCase {
+    func testAPIBaseURLRequiresHTTPSAndDropsTrailingSlash() {
+        XCTAssertEqual(GitHubAPI.baseURL(from: " https://api.github.com/ ")?.absoluteString, "https://api.github.com")
+        XCTAssertEqual(
+            GitHubAPI.baseURL(from: "https://git.example.com/api/v3")?.absoluteString,
+            "https://git.example.com/api/v3"
+        )
+        XCTAssertNil(GitHubAPI.baseURL(from: "http://api.github.com"))
+        XCTAssertNil(GitHubAPI.baseURL(from: "api.github.com"))
+        XCTAssertNil(GitHubAPI.baseURL(from: ""))
+    }
+
+    func testPathsKeepTheEnterpriseAPIPrefix() {
+        let base = URL(string: "https://git.example.com/api/v3")!
+        XCTAssertEqual(
+            GitHubAPI.url(for: "/repos/acme/project/pulls?per_page=100", base: base)?.absoluteString,
+            "https://git.example.com/api/v3/repos/acme/project/pulls?per_page=100"
+        )
+        XCTAssertEqual(GitHubAPI.graphQLURL(base: base)?.absoluteString, "https://git.example.com/api/graphql")
+        let dotCom = URL(string: "https://api.github.com")!
+        XCTAssertEqual(GitHubAPI.graphQLURL(base: dotCom)?.absoluteString, "https://api.github.com/graphql")
+    }
+
+    func testAbsolutePaginationLinksMustStayOnTheSameHost() {
+        let base = URL(string: "https://api.github.com")!
+        XCTAssertNotNil(GitHubAPI.url(for: "https://api.github.com/repositories/1/pulls?page=2", base: base))
+        XCTAssertNil(GitHubAPI.url(for: "https://evil.example.com/pulls?page=2", base: base))
+        XCTAssertNil(GitHubAPI.url(for: "http://api.github.com/pulls?page=2", base: base))
+    }
+
+    func testConnectionSettingsRequireOwnerAndRepository() throws {
+        let defaults = UserDefaults(suiteName: "ConfigurationTests")!
+        defaults.removePersistentDomain(forName: "ConfigurationTests")
+        XCTAssertThrowsError(try ConnectionSettings.load(from: defaults)) {
+            XCTAssertEqual($0 as? ConfigurationError, .missingRepository)
+        }
+        defaults.set(" acme ", forKey: SettingsKey.owner)
+        defaults.set("project", forKey: SettingsKey.repository)
+        let settings = try ConnectionSettings.load(from: defaults)
+        XCTAssertEqual(settings.owner, "acme")
+        XCTAssertEqual(settings.baseURL.absoluteString, GitHubAPI.defaultBaseURL)
+        defaults.set("http://insecure.example.com", forKey: SettingsKey.apiBaseURL)
+        XCTAssertThrowsError(try ConnectionSettings.load(from: defaults)) {
+            XCTAssertEqual($0 as? ConfigurationError, .invalidAPIURL)
+        }
+        defaults.removePersistentDomain(forName: "ConfigurationTests")
+    }
+
+    func testRulesListsAreTrimmedAndLowercased() {
+        XCTAssertEqual(ReviewRules.list(" Blocked ,, WIP,"), ["blocked", "wip"])
+    }
+}
