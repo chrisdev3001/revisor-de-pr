@@ -1,0 +1,5 @@
+.DS_Store
+build/
+xcuserdata/
+# Copia suelta de un bundle compilado, no es código fuente
+/Contents/

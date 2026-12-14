@@ -1,0 +1,1261 @@
+import AppKit
+import Security
+import SwiftUI
+
+@main
+struct ReviewDeskApp: App {
+    @StateObject private var model = ReviewDeskModel()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(model)
+                .frame(minWidth: 850, minHeight: 540)
+        }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+/// Arranque: sin token (o rechazado) → pantalla de conexión; cargando → spinner; listo → app.
+struct RootView: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .starting:
+                ProgressView("Abriendo Review Desk…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .setup:
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Conecta Review Desk con GitHub")
+                        .font(.title2.bold())
+                    ConnectionForm()
+                }
+                .padding(32)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .loading:
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text(model.progressText)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .ready:
+                ReviewDeskView()
+            }
+        }
+        .task { await model.start() }
+    }
+}
+
+struct ReviewDeskView: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+    @State private var selection = ReviewSection.candidates
+    @State private var showingSettings = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(ReviewSection.allCases, selection: $selection) { section in
+                Label(section.title, systemImage: section.icon)
+                    .tag(section)
+            }
+            .navigationTitle("Review Desk")
+        } detail: {
+            VStack(spacing: 0) {
+                sectionContent
+            }
+            .safeAreaInset(edge: .top) {
+                if let error = model.errorMessage, !model.pullRequests.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.yellow.opacity(0.15))
+                }
+            }
+            .navigationTitle(selection.title)
+            .toolbar {
+                ToolbarItemGroup {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Label("Ajustes", systemImage: "gearshape")
+                    }
+                    Button {
+                        Task { await model.refresh() }
+                    } label: {
+                        Label("Actualizar", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isLoading)
+                }
+            }
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
+                .environmentObject(model)
+        }
+    }
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        let items = model.items(for: selection)
+        if selection == .approved {
+            ApprovedList()
+        } else if items.isEmpty {
+            ContentUnavailableView(
+                "No hay PR que mostrar",
+                systemImage: "checkmark.circle",
+                description: Text(model.lastUpdated.map {
+                    "Última actualización: \($0.formatted(date: .omitted, time: .shortened))"
+                } ?? "Actualiza para consultar GitHub.")
+            )
+        } else {
+            List(items) { item in
+                PullRequestRow(item: item)
+            }
+            .overlay(alignment: .top) {
+                if model.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(8)
+                }
+            }
+        }
+    }
+}
+
+enum ReviewSection: String, CaseIterable, Identifiable {
+    case commented
+    case candidates
+    case approved
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .commented: "Comentadas"
+        case .candidates: "Para revisar"
+        case .approved: "Aprobadas"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .commented: "text.bubble"
+        case .candidates: "tray"
+        case .approved: "checkmark.seal"
+        }
+    }
+}
+
+/// «Aprobadas»: un apartado por mes, del actual hacia atrás. La fila final
+/// carga el mes anterior al hacerse visible (scroll infinito).
+private struct ApprovedList: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
+    var body: some View {
+        List {
+            ForEach(model.approvedMonths, id: \.month) { month in
+                Section(month.month.formatted(.dateTime.month(.wide).year())) {
+                    if month.items.isEmpty {
+                        Text("Sin PR aprobadas este mes")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(month.items) { item in
+                            PullRequestRow(item: item)
+                        }
+                    }
+                }
+            }
+            if model.approvalsLoadedSince != nil {
+                footer
+            }
+        }
+        .overlay(alignment: .top) {
+            if model.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(8)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if let error = model.approvalsError {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Button("Reintentar") { model.requestOlderApprovals() }
+            }
+            .padding(.vertical, 4)
+        } else if model.hasMoreApprovals {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Cargando el mes anterior…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            // Se repite al cambiar el mes cargado mientras la fila siga visible.
+            .task(id: model.approvalsLoadedSince) { model.requestOlderApprovals() }
+        } else {
+            Text("No hay más PR aprobadas")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        }
+    }
+}
+
+private struct PullRequestRow: View {
+    let item: PullRequestItem
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(item.pullRequest.htmlUrl)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(item.pullRequest.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Spacer()
+                    Text("#\(item.pullRequest.number)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 10) {
+                    Text(item.repository)
+                    Text("@\(item.pullRequest.user.login)")
+                    Text(item.date.formatted(date: .abbreviated, time: .omitted))
+                    if let status = item.pullRequest.ciStatus {
+                        Label(status.label, systemImage: status.symbol)
+                            .foregroundStyle(status.color)
+                    } else if item.pullRequest.ciError != nil {
+                        Label("CI no disponible", systemImage: "questionmark.circle")
+                            .foregroundStyle(.secondary)
+                            .help(item.pullRequest.ciError ?? "")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if let reason = item.reason {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
+    }
+}
+
+private struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Ajustes")
+                    .font(.title2.bold())
+                Spacer()
+                Button("Cerrar") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ConnectionForm(onConnected: { dismiss() })
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+}
+
+/// Formulario compartido por la pantalla de arranque y Ajustes.
+/// El token nuevo se comprueba con GitHub antes de guardarlo: si GitHub lo
+/// rechaza, el token anterior del Llavero no se sustituye.
+private struct ConnectionForm: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+    @AppStorage("repositoryOwner") private var owner = "acme"
+    @AppStorage("repositoryName") private var repository = "project"
+    @State private var token = ""
+    var onConnected: () -> Void = {}
+
+    private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("Propietario", text: $owner)
+                Text("/")
+                TextField("Repositorio", text: $repository)
+            }
+            .textFieldStyle(.roundedBorder)
+            SecureField(
+                model.canUseStoredToken ? "Nuevo token (vacío: usar el guardado)" : "Token personal de GitHub",
+                text: $token
+            )
+            .textFieldStyle(.roundedBorder)
+            Text("Se aceptan tokens fine-grained y clásicos. Recomendado: fine-grained con Pull requests: Read y Commit statuses: Read. Un token clásico con scope repo también permite escritura y acceso a otros repositorios, aunque esta app solo realiza lecturas. La organización puede requerir aprobación o SSO.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let error = model.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let notice = model.notice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Eliminar token", role: .destructive) {
+                    model.deleteToken()
+                }
+                .disabled(!model.hasStoredToken || model.isBusy)
+                Spacer()
+                if model.isBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Button(trimmedToken.isEmpty ? "Conectar" : "Guardar y conectar") {
+                    let input = token
+                    Task {
+                        let connected = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? await model.retry()
+                            : await model.connect(token: input)
+                        if connected {
+                            token = ""
+                            onConnected()
+                        }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.isBusy || (trimmedToken.isEmpty && !model.canUseStoredToken))
+            }
+        }
+    }
+}
+
+enum AppPhase: Equatable {
+    case starting, setup, loading, ready
+
+    /// Fase tras un fallo de carga: un 401 o no tener datos lleva a la pantalla
+    /// de conexión; con datos ya cargados se mantiene la app con el aviso.
+    static func afterFailure(_ error: Error, hasLoadedData: Bool) -> AppPhase {
+        if (error as? GitHubError)?.isUnauthorized == true { return .setup }
+        return hasLoadedData ? .ready : .setup
+    }
+}
+
+@MainActor
+final class ReviewDeskModel: ObservableObject {
+    @Published private(set) var phase: AppPhase = .starting
+    @Published private(set) var pullRequests: [PullRequestItem] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var isVerifying = false
+    @Published private(set) var hasStoredToken = false
+    @Published private(set) var lastUpdated: Date?
+    @Published private(set) var progress: (done: Int, total: Int)?
+    @Published var errorMessage: String?
+    @Published private(set) var notice: String?
+    /// PR aprobadas por mí, por número. Puede incluir aprobaciones anteriores a
+    /// `approvalsLoadedSince`, que no se muestran hasta cargar su mes.
+    @Published private(set) var approvals: [Int: PullRequestItem] = [:]
+    /// Inicio del mes más antiguo cargado por completo en «Aprobadas».
+    @Published private(set) var approvalsLoadedSince: Date?
+    @Published private(set) var isLoadingOlderApprovals = false
+    @Published private(set) var hasMoreApprovals = true
+    @Published private(set) var approvalsError: String?
+    private var login: String?
+    /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
+    private var approvalsGeneration = 0
+    private var loadedRepository: String?
+    /// Token leído una sola vez del Llavero por ejecución, para no repetir
+    /// diálogos de acceso. Nunca se registra ni se muestra.
+    private var token: String?
+    private var tokenRejected = false
+    private var keychainReadFailed = false
+
+    var isBusy: Bool { isLoading || isVerifying }
+    var canUseStoredToken: Bool { (token != nil && !tokenRejected) || keychainReadFailed }
+    var progressText: String {
+        guard let progress, progress.total > 0 else { return "Conectando con GitHub…" }
+        return "Cargando PR \(progress.done) de \(progress.total)…"
+    }
+
+    func start() async {
+        guard phase == .starting else { return }
+        // Las pruebas usan la app como host: no tocar el Llavero (evita diálogos).
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            phase = .setup
+            return
+        }
+        readStoredToken()
+        guard token != nil else {
+            phase = .setup
+            return
+        }
+        await refresh()
+    }
+
+    private func readStoredToken() {
+        do {
+            token = try KeychainTokenStore.read()
+            hasStoredToken = token != nil
+            keychainReadFailed = false
+        } catch {
+            token = nil
+            keychainReadFailed = true
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Reintenta con el token guardado (relee el Llavero solo si antes falló).
+    func retry() async -> Bool {
+        if keychainReadFailed { readStoredToken() }
+        guard token != nil, !tokenRejected else {
+            phase = phase == .ready ? .ready : .setup
+            return false
+        }
+        await refresh()
+        return phase == .ready && errorMessage == nil
+    }
+
+    /// Comprueba el token con GitHub y, solo si GitHub lo acepta, lo guarda
+    /// (sustituyendo el anterior) y carga las PR.
+    func connect(token input: String) async -> Bool {
+        notice = nil
+        let candidate: String
+        do {
+            candidate = try validatedToken(input)
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+        isVerifying = true
+        errorMessage = nil
+        do {
+            _ = try await GitHubClient(token: candidate).currentUser()
+        } catch {
+            isVerifying = false
+            errorMessage = error.localizedDescription
+            return false
+        }
+        do {
+            try KeychainTokenStore.save(candidate)
+        } catch {
+            isVerifying = false
+            errorMessage = error.localizedDescription
+            return false
+        }
+        isVerifying = false
+        token = candidate
+        hasStoredToken = true
+        tokenRejected = false
+        keychainReadFailed = false
+        pullRequests = []
+        resetApprovals()
+        loadedRepository = nil
+        lastUpdated = nil
+        await refresh()
+        return phase == .ready && errorMessage == nil
+    }
+
+    func deleteToken() {
+        do {
+            try KeychainTokenStore.delete()
+            token = nil
+            hasStoredToken = false
+            tokenRejected = false
+            keychainReadFailed = false
+            pullRequests = []
+            resetApprovals()
+            loadedRepository = nil
+            lastUpdated = nil
+            errorMessage = nil
+            notice = "Token eliminado de este Mac. No se ha revocado en GitHub."
+            phase = .setup
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func items(for section: ReviewSection) -> [PullRequestItem] {
+        switch section {
+        case .commented:
+            pullRequests.filter(\.hasMyActivity).sorted { $0.pullRequest.createdAt > $1.pullRequest.createdAt }
+        case .candidates:
+            pullRequests.filter(\.isCandidate).sorted {
+                if $0.pullRequest.createdAt != $1.pullRequest.createdAt {
+                    return $0.pullRequest.createdAt < $1.pullRequest.createdAt
+                }
+                return $0.recommendationScore > $1.recommendationScore
+            }
+        case .approved:
+            approvedMonths.flatMap(\.items)
+        }
+    }
+
+    /// Meses cargados en «Aprobadas», del actual hacia atrás, con sus PR
+    /// ordenadas por fecha de aprobación (más reciente primero).
+    var approvedMonths: [(month: Date, items: [PullRequestItem])] {
+        guard let approvalsLoadedSince else { return [] }
+        let byMonth = Dictionary(grouping: approvals.values) { ApprovalSearch.startOfMonth($0.date) }
+        return ApprovalSearch.months(from: .now, through: approvalsLoadedSince).map { month in
+            (month, (byMonth[month] ?? []).sorted { $0.date > $1.date })
+        }
+    }
+
+    /// Para el scroll infinito: carga el mes anterior sin atarse a la vida de la vista.
+    func requestOlderApprovals() {
+        Task { await loadOlderApprovals() }
+    }
+
+    func loadOlderApprovals() async {
+        guard let token, !tokenRejected, let login, let since = approvalsLoadedSince,
+              hasMoreApprovals, !isLoadingOlderApprovals, !isLoading,
+              loadedRepository == "\(repositoryOwner)/\(repositoryName)" else { return }
+        let generation = approvalsGeneration
+        let (owner, name) = (repositoryOwner, repositoryName)
+        let monthStart = Calendar.current.date(byAdding: .month, value: -1, to: since)!
+        isLoadingOlderApprovals = true
+        approvalsError = nil
+        defer { isLoadingOlderApprovals = false }
+        do {
+            let client = GitHubClient(token: token)
+            let result = try await client.approvals(
+                owner: owner, repository: name, login: login, from: monthStart, before: since
+            )
+            var hasMore = true
+            if result.reviewedCount == 0 {
+                hasMore = try await client.hasReviewedPulls(
+                    owner: owner, repository: name, login: login, before: monthStart
+                )
+            }
+            guard generation == approvalsGeneration else { return }
+            merge(approvals: result.items)
+            hasMoreApprovals = hasMore
+            approvalsLoadedSince = monthStart
+        } catch {
+            guard generation == approvalsGeneration else { return }
+            if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
+            approvalsError = error.localizedDescription
+        }
+    }
+
+    private func merge(approvals newItems: [PullRequestItem]) {
+        for item in newItems {
+            if let existing = approvals[item.id], existing.date >= item.date { continue }
+            approvals[item.id] = item
+        }
+    }
+
+    private func resetApprovals() {
+        approvalsGeneration += 1
+        approvals = [:]
+        approvalsLoadedSince = nil
+        hasMoreApprovals = true
+        approvalsError = nil
+        isLoadingOlderApprovals = false
+    }
+
+    func refresh() async {
+        guard let token, !tokenRejected else {
+            phase = .setup
+            return
+        }
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        notice = nil
+        progress = nil
+        defer {
+            isLoading = false
+            progress = nil
+        }
+        let configuredRepository = "\(repositoryOwner)/\(repositoryName)"
+        if let loadedRepository, loadedRepository != configuredRepository {
+            pullRequests = []
+            lastUpdated = nil
+            resetApprovals()
+        }
+        if pullRequests.isEmpty { phase = .loading }
+        do {
+            let client = GitHubClient(token: token)
+            let result = try await client.load(
+                owner: repositoryOwner,
+                repository: repositoryName,
+                onProgress: { [weak self] done, total in self?.progress = (done, total) }
+            )
+            // Aprobadas: al actualizar se vuelve a empezar por el mes actual.
+            let currentMonth = ApprovalSearch.startOfMonth(.now)
+            let approved = try await client.approvals(
+                owner: repositoryOwner, repository: repositoryName, login: result.login,
+                from: currentMonth, before: nil
+            )
+            resetApprovals()
+            login = result.login
+            merge(approvals: approved.items)
+            approvalsLoadedSince = currentMonth
+            pullRequests = result.items
+            loadedRepository = configuredRepository
+            lastUpdated = .now
+            phase = .ready
+        } catch {
+            if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
+            errorMessage = error.localizedDescription
+            phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
+        }
+    }
+
+    private var repositoryOwner: String {
+        UserDefaults.standard.string(forKey: "repositoryOwner") ?? "acme"
+    }
+    private var repositoryName: String {
+        UserDefaults.standard.string(forKey: "repositoryName") ?? "project"
+    }
+}
+
+private enum KeychainTokenStore {
+    private static let service = "com.reviewdesk.github-token"
+    private static let account = "personal-access-token"
+
+    static func read() throws -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let token = String(data: data, encoding: .utf8) else {
+            throw KeychainError(status)
+        }
+        return token
+    }
+
+    static func save(_ token: String) throws {
+        let trimmedToken = try validatedToken(token)
+        let data = Data(trimmedToken.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let attributes: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var insert = query
+            insert[kSecValueData as String] = data
+            let addStatus = SecItemAdd(insert as CFDictionary, nil)
+            guard addStatus == errSecSuccess else { throw KeychainError(addStatus) }
+        } else if status != errSecSuccess {
+            throw KeychainError(status)
+        }
+    }
+
+    static func delete() throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError(status)
+        }
+    }
+}
+
+private struct KeychainError: LocalizedError {
+    let status: OSStatus
+    init(_ status: OSStatus) { self.status = status }
+    var errorDescription: String? {
+        switch status {
+        case errSecAuthFailed, errSecInteractionNotAllowed:
+            "El Llavero no permitió acceder al token."
+        default:
+            "No se pudo guardar o leer el token del Llavero (código \(status))."
+        }
+    }
+}
+
+func validatedToken(_ token: String) throws -> String {
+    let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedToken.isEmpty else { throw TokenValidationError() }
+    return trimmedToken
+}
+
+private struct TokenValidationError: LocalizedError {
+    var errorDescription: String? {
+        "Introduce un token de GitHub."
+    }
+}
+
+struct PullRequestItem: Identifiable {
+    let pullRequest: PullRequest
+    let repository: String
+    let currentUserLogin: String
+    let hasMyActivity: Bool
+    let approvalDate: Date?
+    let humanReviewCount: Int
+    let hasCurrentHeadReviewByMe: Bool
+    let changesRequestedOnCurrentHead: Bool
+    let hasFixesAfterReview: Bool
+    let hasOtherCurrentHeadApproval: Bool
+    let isReviewRequested: Bool
+
+    var id: Int { pullRequest.number }
+    var date: Date { approvalDate ?? pullRequest.createdAt }
+    var reason: String? {
+        guard isCandidate else { return nil }
+        let size = (pullRequest.additions ?? 0) + (pullRequest.deletions ?? 0)
+        let sizeLabel = size <= 50 ? "pequeña" : size <= 300 ? "mediana" : "grande"
+        let ci = pullRequest.ciStatus == .success ? "CI verde" : "CI sin confirmar"
+        let conflicts = ["clean", "behind", "unstable"].contains(pullRequest.mergeableState ?? "")
+            ? "sin conflictos"
+            : "conflictos sin confirmar"
+        let reviews = humanReviewCount == 0 ? "sin reviews humanas" : "\(humanReviewCount) reviewer(s) humano(s)"
+        let followUp = hasFixesAfterReview ? "re-review: commits posteriores a reviews" : nil
+        let requested = isReviewRequested ? "te han pedido review" : nil
+        return ([sizeLabel, ci, conflicts, reviews, followUp, requested].compactMap { $0 }).joined(separator: " · ")
+    }
+
+    var recommendationScore: Int {
+        let size = (pullRequest.additions ?? 0) + (pullRequest.deletions ?? 0)
+        let sizeScore = size <= 50 ? 4 : size <= 200 ? 3 : size <= 500 ? 1 : -3
+        let fileScore = (pullRequest.changedFiles ?? Int.max) <= 5 ? 1 : 0
+        let ageDays = max(0, Calendar.current.dateComponents([.day], from: pullRequest.createdAt, to: .now).day ?? 0)
+        let ageScore = min(2, ageDays / 3)
+        let ciScore = pullRequest.ciStatus == .success ? 2 : pullRequest.ciStatus == .pending ? -1 : 0
+        let reviewerScore = humanReviewCount == 0 ? 2 : 0
+        let reReviewScore = hasFixesAfterReview ? 1 : 0
+        let approvalScore = hasOtherCurrentHeadApproval ? -1 : 0
+        let multipleReviewersScore = humanReviewCount >= 2 ? -2 : 0
+        let behindScore = pullRequest.mergeableState == "behind" ? -1 : 0
+        let requestedScore = isReviewRequested ? 3 : 0
+        return sizeScore + fileScore + ageScore + ciScore + reviewerScore + reReviewScore
+            + approvalScore + multipleReviewersScore + behindScore + requestedScore
+    }
+
+    var isCandidate: Bool {
+        guard pullRequest.state == "open",
+              !pullRequest.draft,
+              pullRequest.mergeableState != "dirty",
+              pullRequest.ciStatus != .failure,
+              pullRequest.ciStatus != .error,
+              pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) != .orderedSame,
+              !["dependabot[bot]", "renovate[bot]"].contains(pullRequest.user.login.lowercased()),
+              !hasCurrentHeadReviewByMe,
+              !changesRequestedOnCurrentHead,
+              approvalDate == nil,
+              !Self.isBlocked(pullRequest) else { return false }
+        return true
+    }
+
+    static func isBlocked(_ pullRequest: PullRequest) -> Bool {
+        let blockedLabels = Set(["blocked", "do-not-review", "wip", "hold"])
+        return pullRequest.labels.contains { blockedLabels.contains($0.name.lowercased()) }
+            || ["wip", "do not merge"].contains { pullRequest.title.localizedCaseInsensitiveContains($0) }
+    }
+
+    static func latestRecentApproval(
+        in reviews: [GitHubReview],
+        by login: String,
+        since cutoff: Date
+    ) -> Date? {
+        reviews
+            .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame && $0.state == "APPROVED" }
+            .compactMap(\.submittedAt)
+            .filter { $0 >= cutoff }
+            .max()
+    }
+}
+
+enum CIStatus: String, Decodable {
+    case success, failure, pending, error
+    var label: String {
+        switch self {
+        case .success: "CI verde"
+        case .failure, .error: "CI fallido"
+        case .pending: "CI pendiente"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .success: "checkmark.circle.fill"
+        case .failure, .error: "xmark.circle.fill"
+        case .pending: "clock"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .success: .green
+        case .failure, .error: .red
+        case .pending: .orange
+        }
+    }
+}
+
+struct PullRequest: Decodable {
+    let number: Int
+    let title: String
+    let state: String
+    let createdAt: Date
+    let updatedAt: Date?
+    let user: GitHubUser
+    let htmlUrl: URL
+    let draft: Bool
+    let additions: Int?
+    let deletions: Int?
+    let changedFiles: Int?
+    let mergeableState: String?
+    let head: PullHead?
+    let labels: [GitHubLabel]
+    let requestedReviewers: [GitHubUser]?
+    var ciStatus: CIStatus?
+    var ciError: String?
+}
+
+struct PullHead: Decodable { let sha: String }
+struct GitHubUser: Decodable { let login: String; let type: String? }
+struct GitHubLabel: Decodable { let name: String }
+struct GitHubReview: Decodable {
+    let user: GitHubUser?
+    let state: String
+    let submittedAt: Date?
+    let commitId: String?
+}
+struct GitHubComment: Decodable { let user: GitHubUser? }
+/// Resultado de `GET /search/issues`: las PR llegan con forma de issue.
+private struct SearchResult: Decodable {
+    let totalCount: Int
+    let items: [SearchIssue]
+}
+private struct SearchIssue: Decodable {
+    let number: Int
+    let title: String
+    let state: String
+    let createdAt: Date
+    let updatedAt: Date?
+    let user: GitHubUser
+    let htmlUrl: URL
+    let draft: Bool?
+    let labels: [GitHubLabel]
+
+    var pullRequest: PullRequest {
+        PullRequest(
+            number: number, title: title, state: state, createdAt: createdAt, updatedAt: updatedAt,
+            user: user, htmlUrl: htmlUrl, draft: draft ?? false, additions: nil, deletions: nil,
+            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, requestedReviewers: nil
+        )
+    }
+}
+
+/// Búsqueda de PR revisadas por mí, por ventanas de fecha de actualización.
+/// Una review actualiza la PR, así que una PR aprobada en el mes M tiene su
+/// última actualización en M o después: cargando los meses desde el actual
+/// hacia atrás, cada mes queda completo al cargar su ventana.
+enum ApprovalSearch {
+    static func query(owner: String, repository: String, login: String, from: Date?, before: Date?) -> String {
+        var terms = ["is:pr", "repo:\(owner)/\(repository)", "reviewed-by:\(login)"]
+        switch (from, before) {
+        case let (from?, before?):
+            terms.append("updated:\(format(from))..\(format(before.addingTimeInterval(-1)))")
+        case let (from?, nil):
+            terms.append("updated:>=\(format(from))")
+        case let (nil, before?):
+            terms.append("updated:<\(format(before))")
+        case (nil, nil):
+            break
+        }
+        return terms.joined(separator: " ")
+    }
+
+    static func path(query: String, perPage: Int) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~:/")
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+        return "/search/issues?q=\(encoded)&sort=updated&order=desc&per_page=\(perPage)"
+    }
+
+    /// Instante exacto en UTC con desfase explícito, como pide la sintaxis de GitHub.
+    static func format(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
+        return formatter.string(from: date)
+    }
+
+    static func startOfMonth(_ date: Date, calendar: Calendar = .current) -> Date {
+        calendar.dateInterval(of: .month, for: date)!.start
+    }
+
+    /// Inicios de mes desde el de `now` hasta `oldest` (incluido), del más reciente al más antiguo.
+    static func months(from now: Date, through oldest: Date, calendar: Calendar = .current) -> [Date] {
+        var months: [Date] = []
+        var month = startOfMonth(now, calendar: calendar)
+        while month >= oldest {
+            months.append(month)
+            month = calendar.date(byAdding: .month, value: -1, to: month)!
+        }
+        return months
+    }
+}
+
+private struct GitHubStatus: Decodable {
+    let state: CIStatus
+    let totalCount: Int
+}
+
+private struct GitHubClient {
+    let token: String
+    private let baseURL = URL(string: "https://api.github.com")!
+    private let session = URLSession.shared
+    private let loginDecoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    func currentUser() async throws -> GitHubUser {
+        try await get("/user")
+    }
+
+    func load(
+        owner: String,
+        repository: String,
+        onProgress: @MainActor (Int, Int) -> Void = { _, _ in }
+    ) async throws -> (login: String, items: [PullRequestItem]) {
+        let login = try await currentUser().login
+        let openPulls: [PullRequest]
+        do {
+            openPulls = try await getAllPages("/repos/\(owner)/\(repository)/pulls?state=open&per_page=100")
+        } catch GitHubError.notFound(let details) {
+            throw GitHubError.repositoryNotFound("\(owner)/\(repository)", details)
+        }
+        // Solo PR abiertas: las aprobadas (también cerradas) se cargan aparte, mes a mes.
+        let pulls = openPulls.sorted { $0.createdAt < $1.createdAt }
+        var items: [PullRequestItem] = []
+        await onProgress(0, pulls.count)
+        for (index, listedPull) in pulls.enumerated() {
+            if index > 0 { await onProgress(index, pulls.count) }
+            let isOpen = listedPull.state == "open"
+            let fullPull: PullRequest
+            if isOpen {
+                fullPull = try await get("/repos/\(owner)/\(repository)/pulls/\(listedPull.number)")
+            } else {
+                fullPull = listedPull
+            }
+            async let reviews: [GitHubReview] = getAllPages(
+                "/repos/\(owner)/\(repository)/pulls/\(listedPull.number)/reviews?per_page=100"
+            )
+            let pullReviews = try await reviews
+            var conversation: [GitHubComment] = []
+            var codeComments: [GitHubComment] = []
+            var combinedStatus: GitHubStatus?
+            var statusError: String?
+            if isOpen {
+                async let issueComments: [GitHubComment] = getAllPages(
+                    "/repos/\(owner)/\(repository)/issues/\(listedPull.number)/comments?per_page=100"
+                )
+                async let inlineComments: [GitHubComment] = getAllPages(
+                    "/repos/\(owner)/\(repository)/pulls/\(listedPull.number)/comments?per_page=100"
+                )
+                if let sha = fullPull.head?.sha {
+                    (conversation, codeComments) = try await (issueComments, inlineComments)
+                    do {
+                        let status: GitHubStatus = try await get(
+                            "/repos/\(owner)/\(repository)/commits/\(sha)/status"
+                        )
+                        if status.totalCount > 0 { combinedStatus = status }
+                    } catch GitHubError.notFound {
+                        combinedStatus = nil
+                    } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
+                        // No ocultar como "CI no disponible" lo que bloquea toda la carga.
+                        throw error
+                    } catch {
+                        statusError = error.localizedDescription
+                    }
+                } else {
+                    (conversation, codeComments) = try await (issueComments, inlineComments)
+                }
+            }
+            var pull = fullPull
+            pull.ciStatus = combinedStatus?.state
+            pull.ciError = statusError
+            let hasActivity = isOpen && (
+                pullReviews.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
+                    || conversation.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
+                    || codeComments.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
+            )
+            let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
+            let approvalDate = PullRequestItem.latestRecentApproval(in: pullReviews, by: login, since: cutoff)
+            let humans = pullReviews.filter {
+                guard let user = $0.user,
+                      user.login.caseInsensitiveCompare(pull.user.login) != .orderedSame else { return false }
+                return user.type != "Bot" && !user.login.hasSuffix("[bot]")
+            }
+            let currentHead = fullPull.head?.sha
+            let latestMyReview = pullReviews
+                .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
+                .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
+                .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+            let latestHumanReview = humans
+                .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
+                .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+            let latestMyReviewIsCurrent = latestMyReview?.commitId != nil
+                && latestMyReview?.commitId == currentHead
+            let hasCurrentHeadReviewByMe = latestMyReviewIsCurrent
+                && ["APPROVED", "COMMENTED"].contains(latestMyReview?.state ?? "")
+            let changesRequestedOnCurrentHead = currentHead != nil && humans.contains {
+                $0.state == "CHANGES_REQUESTED" && $0.commitId == currentHead
+            }
+            let hasFixesAfterReview = currentHead != nil
+                && latestHumanReview?.commitId != nil
+                && latestHumanReview?.commitId != currentHead
+            let hasOtherCurrentHeadApproval = humans.contains {
+                $0.state == "APPROVED" && $0.commitId != nil && $0.commitId == currentHead
+                    && $0.user?.login.caseInsensitiveCompare(login) != .orderedSame
+            }
+            items.append(PullRequestItem(
+                pullRequest: pull,
+                repository: "\(owner)/\(repository)",
+                currentUserLogin: login,
+                hasMyActivity: hasActivity,
+                approvalDate: approvalDate,
+                humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
+                hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
+                changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
+                hasFixesAfterReview: hasFixesAfterReview,
+                hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
+                isReviewRequested: fullPull.requestedReviewers?.contains {
+                    $0.login.caseInsensitiveCompare(login) == .orderedSame
+                } ?? false
+            ))
+        }
+        return (login, items)
+    }
+
+    /// PR del repositorio con alguna review de `login` cuya última actualización
+    /// cae en [`from`, `before`) (sin `before`: hasta ahora), con la fecha de la
+    /// última aprobación de `login` en cada una. `reviewedCount` cuenta las PR
+    /// revisadas encontradas, aprobadas o no.
+    func approvals(
+        owner: String,
+        repository: String,
+        login: String,
+        from: Date,
+        before: Date?
+    ) async throws -> (items: [PullRequestItem], reviewedCount: Int) {
+        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: from, before: before)
+        var path: String? = ApprovalSearch.path(query: query, perPage: 100)
+        var found: [SearchIssue] = []
+        while let currentPath = path {
+            let (data, http) = try await send(currentPath)
+            found += try loginDecoder.decode(SearchResult.self, from: data).items
+            path = nextPage(http)
+        }
+        var items: [PullRequestItem] = []
+        for issue in found {
+            let reviews: [GitHubReview] = try await getAllPages(
+                "/repos/\(owner)/\(repository)/pulls/\(issue.number)/reviews?per_page=100"
+            )
+            guard let approvalDate = PullRequestItem.latestRecentApproval(
+                in: reviews, by: login, since: .distantPast
+            ) else { continue }
+            items.append(PullRequestItem(
+                pullRequest: issue.pullRequest,
+                repository: "\(owner)/\(repository)",
+                currentUserLogin: login,
+                hasMyActivity: false,
+                approvalDate: approvalDate,
+                humanReviewCount: 0,
+                hasCurrentHeadReviewByMe: false,
+                changesRequestedOnCurrentHead: false,
+                hasFixesAfterReview: false,
+                hasOtherCurrentHeadApproval: false,
+                isReviewRequested: false
+            ))
+        }
+        return (items, found.count)
+    }
+
+    /// ¿Hay alguna PR revisada por `login` actualizada antes de `before`?
+    func hasReviewedPulls(owner: String, repository: String, login: String, before: Date) async throws -> Bool {
+        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
+        let (data, _) = try await send(ApprovalSearch.path(query: query, perPage: 1))
+        return try loginDecoder.decode(SearchResult.self, from: data).totalCount > 0
+    }
+
+    private func send(_ path: String) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: path, relativeTo: baseURL) else { throw GitHubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw GitHubError.from(http, body: data)
+        }
+        return (data, http)
+    }
+
+    private func get<T: Decodable>(_ path: String) async throws -> T {
+        let (data, _) = try await send(path)
+        return try loginDecoder.decode(T.self, from: data)
+    }
+
+    private func getAllPages<T: Decodable>(_ path: String) async throws -> [T] {
+        var nextPath: String? = path
+        var values: [T] = []
+        while let currentPath = nextPath {
+            let (page, link): ([T], String?) = try await getPage(currentPath)
+            values.append(contentsOf: page)
+            nextPath = link
+        }
+        return values
+    }
+
+    private func getPage<T: Decodable>(_ path: String) async throws -> ([T], String?) {
+        let (data, http) = try await send(path)
+        return (try loginDecoder.decode([T].self, from: data), nextPage(http))
+    }
+
+    private func nextPage(_ http: HTTPURLResponse) -> String? {
+        let links = (http.value(forHTTPHeaderField: "Link") ?? "").components(separatedBy: ",")
+        return links.first { $0.contains("rel=\"next\"") }
+            .flatMap { $0.firstMatch(of: /<([^>]+)>/)?.1 }
+            .map(String.init)
+    }
+}
+
+/// Lo que la respuesta de GitHub confirma explícitamente (cuerpo y cabeceras).
+/// Nunca contiene el token.
+struct GitHubErrorDetails: Equatable {
+    var statusCode: Int
+    /// Campo `message` del cuerpo JSON de GitHub.
+    var message: String?
+    /// Cabecera `X-OAuth-Scopes`: solo la envían los tokens clásicos.
+    var classicScopes: String?
+    /// Cabecera `X-GitHub-SSO: required; url=…`.
+    var ssoRequired = false
+    /// Cabecera `X-RateLimit-Reset`.
+    var rateLimitReset: Date?
+    /// Cabecera `Retry-After` (segundos).
+    var retryAfter: Int?
+
+    var githubSays: String {
+        guard let message, !message.isEmpty else { return "" }
+        return " GitHub indica: «\(message)»."
+    }
+}
+
+enum GitHubError: LocalizedError {
+    case invalidURL, invalidResponse
+    case unauthorized(GitHubErrorDetails)
+    case notFound(GitHubErrorDetails)
+    case repositoryNotFound(String, GitHubErrorDetails)
+    case accessDenied(GitHubErrorDetails)
+    case rateLimited(GitHubErrorDetails)
+    case server(GitHubErrorDetails)
+
+    static func from(_ http: HTTPURLResponse, body: Data) -> GitHubError {
+        struct Body: Decodable { let message: String? }
+        let header = { (name: String) in http.value(forHTTPHeaderField: name) }
+        var details = GitHubErrorDetails(statusCode: http.statusCode)
+        if let message = (try? JSONDecoder().decode(Body.self, from: body))?.message {
+            details.message = String(message.prefix(300))
+        }
+        details.classicScopes = header("X-OAuth-Scopes")
+        details.ssoRequired = header("X-GitHub-SSO")?.lowercased().hasPrefix("required") ?? false
+        details.rateLimitReset = header("X-RateLimit-Reset").flatMap(TimeInterval.init)
+            .map { Date(timeIntervalSince1970: $0) }
+        details.retryAfter = header("Retry-After").flatMap { Int($0) }
+
+        switch http.statusCode {
+        case 401:
+            return .unauthorized(details)
+        case 404:
+            return .notFound(details)
+        case 403, 429:
+            let primaryLimit = header("X-RateLimit-Remaining") == "0"
+            if http.statusCode == 429 || primaryLimit || details.retryAfter != nil {
+                return .rateLimited(details)
+            }
+            return .accessDenied(details)
+        default:
+            return .server(details)
+        }
+    }
+
+    var isRateLimit: Bool {
+        if case .rateLimited = self { return true }
+        return false
+    }
+
+    var isUnauthorized: Bool {
+        if case .unauthorized = self { return true }
+        return false
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "La dirección del repositorio no es válida."
+        case .invalidResponse:
+            return "GitHub devolvió una respuesta no válida."
+        case .unauthorized(let details):
+            return "GitHub rechazó el token (HTTP 401).\(details.githubSays)"
+                + " Comprueba que lo has copiado completo; si ha caducado o se ha revocado, genera uno nuevo e introdúcelo aquí."
+        case .notFound(let details):
+            return "GitHub no encontró el recurso solicitado (HTTP 404).\(details.githubSays)"
+        case .repositoryNotFound(let repository, let details):
+            var text = "GitHub respondió 404 para \(repository). GitHub responde así tanto si el repositorio no existe como si el token no tiene acceso a él. Revisa el nombre y los permisos del token."
+            if let scopes = details.classicScopes {
+                let list = scopes.trimmingCharacters(in: .whitespaces)
+                text += " Scopes del token clásico según GitHub: \(list.isEmpty ? "ninguno" : list)."
+                    + " Para repositorios privados suele hacer falta repo."
+            }
+            return text
+        case .accessDenied(let details):
+            var text = "GitHub denegó el acceso (HTTP 403).\(details.githubSays)"
+            if details.ssoRequired {
+                text += " GitHub indica que el token necesita autorización SSO para esta organización: autorízalo en GitHub › Settings › Personal access tokens › Configure SSO."
+            } else if details.message == nil {
+                text += " Revisa los permisos del token y las políticas de la organización."
+            }
+            return text
+        case .rateLimited(let details):
+            var text = "GitHub indica que se alcanzó el límite de consultas (HTTP \(details.statusCode))."
+            if let retryAfter = details.retryAfter {
+                text += " Vuelve a intentarlo en \(retryAfter) s."
+            } else if let reset = details.rateLimitReset {
+                text += " El límite se restablece a las \(reset.formatted(date: .omitted, time: .shortened))."
+            } else {
+                text += " Espera un poco y vuelve a intentarlo."
+            }
+            return text
+        case .server(let details):
+            return "GitHub respondió con un error (HTTP \(details.statusCode)).\(details.githubSays)"
+        }
+    }
+}

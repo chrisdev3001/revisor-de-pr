@@ -1,0 +1,84 @@
+# Review Desk
+
+App nativa de macOS para consultar PR de un repositorio de GitHub. Solo hace
+peticiones `GET`; abrir una PR se delega al navegador predeterminado.
+
+## Qué muestra
+
+- **Comentadas**: PR abiertas con review o comentario tuyo.
+- **Para revisar**: PR abiertas, propias, draft, bots de dependencias, títulos
+  WIP y etiquetas de bloqueo excluidos. Descarta conflictos y CI fallido;
+  ordena primero las más antiguas y desempata por tamaño, review solicitada,
+  reviews humanas, CI y commits posteriores a reviews previas.
+- **Aprobadas**: PR con una review tuya `APPROVED`, agrupadas por mes. Al
+  abrir se carga el mes actual; al llegar al final de la lista se carga el mes
+  anterior (scroll infinito). La fecha mostrada es `submitted_at` de tu última
+  aprobación, incluso si la PR ya se cerró o fusionó.
+
+Los cambios posteriores a una review permiten recomendar una re-review; un
+`CHANGES_REQUESTED` sobre el head actual la deja fuera. Los resultados sin
+señal disponible (por ejemplo, mergeabilidad o CI) se muestran como no
+confirmados.
+
+## Compilar y ejecutar
+
+1. Abre `ReviewDesk.xcodeproj` en Xcode.
+2. Selecciona el esquema `ReviewDesk` y ejecuta con **Run**.
+3. En **Ajustes**, configura propietario/repositorio e introduce un PAT
+   fine-grained o clásico. El token se guarda en el Llavero de macOS.
+
+Para compilar por terminal de desarrollo:
+
+```sh
+xcodebuild -project ReviewDesk.xcodeproj -scheme ReviewDesk \
+  -configuration Release -destination 'platform=macOS' \
+  -derivedDataPath build build
+```
+
+La app queda en `build/Build/Products/Release/ReviewDesk.app`. Puedes copiarla
+a `/Applications` y abrirla con doble clic. Xcode solo hace falta para compilar,
+no para usar la app. Las pruebas se ejecutan con:
+
+```sh
+xcodebuild -project ReviewDesk.xcodeproj -scheme ReviewDesk \
+  -destination 'platform=macOS,arch=arm64' test
+```
+
+## Token y permisos
+
+Crea un token fine-grained (prefijo `github_pat_`) para el propietario y
+repositorio configurados con:
+
+- **Pull requests: Read**
+- **Commit statuses: Read**
+- **Metadata: Read** (GitHub lo incluye automáticamente)
+
+También se puede usar un PAT clásico, como el que uses con tu MCP de GitHub,
+introduciéndolo manualmente en la app; la app no accede a las credenciales del
+MCP. Para repositorios privados, el scope `repo` normalmente es necesario, pero
+**no es de solo lectura**: también permite escritura y puede abarcar otros
+repositorios accesibles. A pesar de ello, esta app solo realiza lecturas.
+
+Al abrir la app: si no hay token guardado, o GitHub lo rechaza (401), se
+muestra la pantalla de conexión; después, un indicador de carga con el progreso;
+al terminar, la app. Un token nuevo se comprueba con `GET /user` antes de
+guardarlo, así que un token rechazado no sustituye al anterior.
+
+La app lee el Llavero una sola vez por ejecución. Como el build local se firma
+*ad hoc* (sin certificado), cada recompilación cambia la firma y macOS vuelve a
+pedir permiso una vez: elige **Permitir siempre**.
+
+El token se conserva solo en el Llavero; eliminarlo de la app no lo revoca en
+GitHub. La organización puede bloquear PAT clásicos o exigir autorización SSO.
+Un token fine-grained puede requerir aprobación.
+
+La app usa el endpoint de commit statuses con ambos tipos de token; no consulta
+check runs. Por eso el CI puede ser incompleto aunque se use un token clásico.
+
+## Distribución
+
+Para uso local se puede compilar y copiar el `.app`. Para distribuirlo fuera de
+tu Mac con la experiencia habitual de Gatekeeper, firma la app con un
+certificado **Developer ID**, activa Hardened Runtime y notarízala con Apple.
+Esto requiere las credenciales de firma apropiadas; sin firma/notarización,
+macOS puede mostrar avisos o impedir el primer inicio.
