@@ -105,23 +105,54 @@ struct ReviewDeskView: View {
         let items = model.items(for: selection)
         if selection == .approved {
             ApprovedList()
-        } else if items.isEmpty {
-            ContentUnavailableView(
-                "No hay PR que mostrar",
-                systemImage: "checkmark.circle",
-                description: Text(model.lastUpdated.map {
-                    "Última actualización: \($0.formatted(date: .omitted, time: .shortened))"
-                } ?? "Actualiza para consultar GitHub.")
-            )
         } else {
-            List(items) { item in
-                PullRequestRow(item: item)
-            }
-            .overlay(alignment: .top) {
-                if model.isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(8)
+            VStack(spacing: 0) {
+                if selection == .candidates {
+                    CandidateFilterBar(
+                        filter: $model.candidateFilter,
+                        authors: model.candidateFilterAuthors,
+                        milestones: model.candidateFilterMilestones,
+                        resultCount: items.count
+                    )
+                    Divider()
+                }
+                if items.isEmpty {
+                    if selection == .candidates && model.candidateFilter.hasActiveFilters {
+                        ContentUnavailableView {
+                            Label("No hay PR que coincidan con los filtros", systemImage: "line.3.horizontal.decrease.circle")
+                        } description: {
+                            Text("Prueba a cambiar o limpiar los filtros activos.")
+                        } actions: {
+                            Button("Limpiar filtros") {
+                                model.candidateFilter = CandidateFilter()
+                            }
+                        }
+                    } else {
+                        ContentUnavailableView(
+                            "No hay PR que mostrar",
+                            systemImage: "checkmark.circle",
+                            description: Text(model.lastUpdated.map {
+                                "Última actualización: \($0.formatted(date: .omitted, time: .shortened))"
+                            } ?? "Actualiza para consultar GitHub.")
+                        )
+                    }
+                } else {
+                    PullRequestTableHeader()
+                    Divider()
+                    List(items) { item in
+                        PullRequestRow(
+                            item: item,
+                            showStatusColumns: true,
+                            showsUpdatedDate: selection == .candidates && model.candidateFilter.sortOrder.usesUpdatedDate
+                        )
+                    }
+                    .overlay(alignment: .top) {
+                        if model.isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(8)
+                        }
+                    }
                 }
             }
         }
@@ -215,42 +246,181 @@ private struct ApprovedList: View {
     }
 }
 
+private struct CandidateFilterBar: View {
+    @Binding var filter: CandidateFilter
+    let authors: [String]
+    let milestones: [String]
+    let resultCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Picker("Autor", selection: $filter.author) {
+                    Text("Todos").tag(String?.none)
+                    ForEach(authors, id: \.self) { login in
+                        Text("@\(login)").tag(Optional(login))
+                    }
+                }
+                .frame(maxWidth: 210)
+
+                Picker("Milestone", selection: $filter.milestone) {
+                    Text("Todos").tag(MilestoneFilter.all)
+                    Text("Sin milestone").tag(MilestoneFilter.none)
+                    ForEach(milestones, id: \.self) { title in
+                        Text(title).tag(MilestoneFilter.titled(title))
+                    }
+                }
+                .frame(maxWidth: 230)
+
+                Picker("Estado", selection: $filter.draftFilter) {
+                    ForEach(DraftFilter.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .frame(maxWidth: 160)
+
+                Picker("Orden", selection: $filter.sortOrder) {
+                    ForEach(CandidateSortOrder.allCases) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
+                .frame(maxWidth: 260)
+
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 12) {
+                Toggle("Mostrar primero comentadas y con approve perdido", isOn: $filter.prioritizeCommentedAndLostApproval)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                Spacer()
+
+                if filter.hasActiveFilters {
+                    Button("Limpiar") {
+                        filter = CandidateFilter()
+                    }
+                    .controlSize(.small)
+                }
+
+                Text("\(resultCount) PR")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+}
+
+private struct PullRequestTableHeader: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Pull Request")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Comentada")
+                .frame(width: 68, alignment: .center)
+            Text("Approve")
+                .frame(width: 60, alignment: .center)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+}
+
 private struct PullRequestRow: View {
     let item: PullRequestItem
+    var showStatusColumns: Bool = false
+    var showsUpdatedDate: Bool = false
+
+    private var displayedDateText: String {
+        if showStatusColumns {
+            if showsUpdatedDate {
+                let updated = item.pullRequest.updatedAt ?? item.pullRequest.createdAt
+                return "Act. \(updated.formatted(date: .abbreviated, time: .omitted))"
+            }
+            return item.pullRequest.createdAt.formatted(date: .abbreviated, time: .omitted)
+        }
+        return item.date.formatted(date: .abbreviated, time: .omitted)
+    }
 
     var body: some View {
         Button {
             NSWorkspace.shared.open(item.pullRequest.htmlUrl)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(item.pullRequest.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    Spacer()
-                    Text("#\(item.pullRequest.number)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 10) {
-                    Text(item.repository)
-                    Text("@\(item.pullRequest.user.login)")
-                    Text(item.date.formatted(date: .abbreviated, time: .omitted))
-                    if let status = item.pullRequest.ciStatus {
-                        Label(status.label, systemImage: status.symbol)
-                            .foregroundStyle(status.color)
-                    } else if item.pullRequest.ciError != nil {
-                        Label("CI no disponible", systemImage: "questionmark.circle")
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(item.pullRequest.title)
+                            .font(.headline)
+                            .lineLimit(2)
+                        if item.pullRequest.draft {
+                            Text("Draft")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.secondary.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("#\(item.pullRequest.number)")
+                            .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
-                            .help(item.pullRequest.ciError ?? "")
+                    }
+                    HStack(spacing: 10) {
+                        Text(item.repository)
+                        Text("@\(item.pullRequest.user.login)")
+                        Text(displayedDateText)
+                        if let milestone = item.pullRequest.milestone?.title {
+                            Label(milestone, systemImage: "flag")
+                        }
+                        if let status = item.pullRequest.ciStatus {
+                            Label(status.label, systemImage: status.symbol)
+                                .foregroundStyle(status.color)
+                        } else if item.pullRequest.ciError != nil {
+                            Label("CI no disponible", systemImage: "questionmark.circle")
+                                .foregroundStyle(.secondary)
+                                .help(item.pullRequest.ciError ?? "")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if let reason = item.reason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                if let reason = item.reason {
-                    Text(reason)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if showStatusColumns {
+                    Group {
+                        if item.hasMyComments {
+                            Image(systemName: "bubble.left.fill")
+                                .foregroundStyle(.blue)
+                                .help("Ya has comentado en esta PR")
+                        }
+                    }
+                    .frame(width: 68, alignment: .center)
+
+                    Group {
+                        switch item.myApprovalStatus {
+                        case .approved:
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .help("Aprobada por ti (pendiente de merge)")
+                        case .lost:
+                            Image(systemName: "checkmark.circle.badge.xmark")
+                                .foregroundStyle(.orange)
+                                .help("Perdió tu aprobación")
+                        case .none:
+                            EmptyView()
+                        }
+                    }
+                    .frame(width: 60, alignment: .center)
                 }
             }
             .contentShape(Rectangle())
@@ -368,6 +538,7 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var progress: (done: Int, total: Int)?
     @Published var errorMessage: String?
     @Published private(set) var notice: String?
+    @Published var candidateFilter = CandidateFilter()
     /// PR aprobadas por mí, por número. Puede incluir aprobaciones anteriores a
     /// `approvalsLoadedSince`, que no se muestran hasta cargar su mes.
     @Published private(set) var approvals: [Int: PullRequestItem] = [:]
@@ -495,15 +666,34 @@ final class ReviewDeskModel: ObservableObject {
         case .commented:
             pullRequests.filter(\.hasMyActivity).sorted { $0.pullRequest.createdAt > $1.pullRequest.createdAt }
         case .candidates:
-            pullRequests.filter(\.isCandidate).sorted {
-                if $0.pullRequest.createdAt != $1.pullRequest.createdAt {
-                    return $0.pullRequest.createdAt < $1.pullRequest.createdAt
-                }
-                return $0.recommendationScore > $1.recommendationScore
-            }
+            candidateFilter.apply(to: pullRequests)
         case .approved:
             approvedMonths.flatMap(\.items)
         }
+    }
+
+    var candidateFilterAuthors: [String] {
+        var logins = Set(
+            pullRequests
+                .filter(\.isOtherAuthorsOpenPullRequest)
+                .map(\.pullRequest.user.login)
+        )
+        if let selected = candidateFilter.author {
+            logins.insert(selected)
+        }
+        return logins.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    var candidateFilterMilestones: [String] {
+        var titles = Set(
+            pullRequests
+                .filter(\.isOtherAuthorsOpenPullRequest)
+                .compactMap { $0.pullRequest.milestone?.title }
+        )
+        if case .titled(let selected) = candidateFilter.milestone {
+            titles.insert(selected)
+        }
+        return titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// Meses cargados en «Aprobadas», del actual hacia atrás, con sus PR
@@ -587,6 +777,7 @@ final class ReviewDeskModel: ObservableObject {
         if let loadedRepository, loadedRepository != configuredRepository {
             pullRequests = []
             lastUpdated = nil
+            candidateFilter = CandidateFilter()
             resetApprovals()
         }
         if pullRequests.isEmpty { phase = .loading }
@@ -608,6 +799,7 @@ final class ReviewDeskModel: ObservableObject {
             merge(approvals: approved.items)
             approvalsLoadedSince = currentMonth
             pullRequests = result.items
+            reconcileCandidateFilter()
             loadedRepository = configuredRepository
             lastUpdated = .now
             phase = .ready
@@ -615,6 +807,23 @@ final class ReviewDeskModel: ObservableObject {
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             errorMessage = error.localizedDescription
             phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
+        }
+    }
+
+    private func reconcileCandidateFilter() {
+        if let selectedAuthor = candidateFilter.author {
+            let exists = pullRequests.contains {
+                $0.isOtherAuthorsOpenPullRequest
+                    && $0.pullRequest.user.login.caseInsensitiveCompare(selectedAuthor) == .orderedSame
+            }
+            if !exists { candidateFilter.author = nil }
+        }
+        if case .titled(let selectedMilestone) = candidateFilter.milestone {
+            let exists = pullRequests.contains {
+                $0.isOtherAuthorsOpenPullRequest
+                    && $0.pullRequest.milestone?.title.localizedCaseInsensitiveCompare(selectedMilestone) == .orderedSame
+            }
+            if !exists { candidateFilter.milestone = .all }
         }
     }
 
@@ -706,11 +915,149 @@ private struct TokenValidationError: LocalizedError {
     }
 }
 
+enum MyApprovalStatus: Equatable {
+    case none
+    /// Aprobada por mí en el commit actual (aún no mergeada).
+    case approved
+    /// Aprobé esta PR, pero perdió mi aprobación (review descartada o nuevos commits).
+    case lost
+}
+
+enum DraftFilter: String, CaseIterable, Identifiable {
+    case readyOnly
+    case draftOnly
+    case all
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .readyOnly: "Abiertos"
+        case .draftOnly: "Draft"
+        case .all: "Todos"
+        }
+    }
+}
+
+enum MilestoneFilter: Hashable {
+    case all
+    case none
+    case titled(String)
+}
+
+enum CandidateSortOrder: String, CaseIterable, Identifiable {
+    case createdOldestFirst
+    case createdNewestFirst
+    case updatedNewestFirst
+    case updatedOldestFirst
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .createdOldestFirst: "Creación: más antiguas"
+        case .createdNewestFirst: "Creación: más recientes"
+        case .updatedNewestFirst: "Actualización: más recientes"
+        case .updatedOldestFirst: "Actualización: más antiguas"
+        }
+    }
+
+    var isAscending: Bool {
+        switch self {
+        case .createdOldestFirst, .updatedOldestFirst: true
+        case .createdNewestFirst, .updatedNewestFirst: false
+        }
+    }
+
+    var usesUpdatedDate: Bool {
+        switch self {
+        case .updatedNewestFirst, .updatedOldestFirst: true
+        case .createdOldestFirst, .createdNewestFirst: false
+        }
+    }
+
+    func date(for pullRequest: PullRequest) -> Date {
+        switch self {
+        case .createdOldestFirst, .createdNewestFirst:
+            pullRequest.createdAt
+        case .updatedNewestFirst, .updatedOldestFirst:
+            pullRequest.updatedAt ?? pullRequest.createdAt
+        }
+    }
+}
+
+struct CandidateFilter: Equatable {
+    var author: String?
+    var milestone: MilestoneFilter = .all
+    var draftFilter: DraftFilter = .readyOnly
+    var sortOrder: CandidateSortOrder = .createdOldestFirst
+    var prioritizeCommentedAndLostApproval = false
+
+    var hasActiveFilters: Bool {
+        author != nil
+            || milestone != .all
+            || draftFilter != .readyOnly
+            || sortOrder != .createdOldestFirst
+            || prioritizeCommentedAndLostApproval
+    }
+
+    func matchesDraft(_ pullRequest: PullRequest) -> Bool {
+        switch draftFilter {
+        case .readyOnly: !pullRequest.draft
+        case .draftOnly: pullRequest.draft
+        case .all: true
+        }
+    }
+
+    func matchesAuthor(_ pullRequest: PullRequest) -> Bool {
+        guard let author else { return true }
+        return pullRequest.user.login.caseInsensitiveCompare(author) == .orderedSame
+    }
+
+    func matchesMilestone(_ pullRequest: PullRequest) -> Bool {
+        switch milestone {
+        case .all:
+            true
+        case .none:
+            pullRequest.milestone == nil
+        case .titled(let title):
+            pullRequest.milestone?.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+        }
+    }
+
+    func apply(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            guard matchesDraft(item.pullRequest),
+                  matchesAuthor(item.pullRequest),
+                  matchesMilestone(item.pullRequest) else { return false }
+            if prioritizeCommentedAndLostApproval {
+                return item.isCandidate(draftFilter: draftFilter)
+                    || (item.isOtherAuthorsOpenPullRequest && item.isPriorityFollowUp)
+            }
+            return item.isCandidate(draftFilter: draftFilter)
+        }
+        return filtered.sorted { lhs, rhs in
+            if prioritizeCommentedAndLostApproval && lhs.isPriorityFollowUp != rhs.isPriorityFollowUp {
+                return lhs.isPriorityFollowUp
+            }
+            let lhsDate = sortOrder.date(for: lhs.pullRequest)
+            let rhsDate = sortOrder.date(for: rhs.pullRequest)
+            if lhsDate != rhsDate {
+                return sortOrder.isAscending ? lhsDate < rhsDate : lhsDate > rhsDate
+            }
+            if lhs.recommendationScore != rhs.recommendationScore {
+                return lhs.recommendationScore > rhs.recommendationScore
+            }
+            return lhs.pullRequest.number < rhs.pullRequest.number
+        }
+    }
+}
+
 struct PullRequestItem: Identifiable {
     let pullRequest: PullRequest
     let repository: String
     let currentUserLogin: String
     let hasMyActivity: Bool
+    let hasMyComments: Bool
+    let myApprovalStatus: MyApprovalStatus
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -721,6 +1068,13 @@ struct PullRequestItem: Identifiable {
 
     var id: Int { pullRequest.number }
     var date: Date { approvalDate ?? pullRequest.createdAt }
+    var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    var isPriorityFollowUp: Bool { hasMyComments || hasLostMyApproval }
+    var isOtherAuthorsOpenPullRequest: Bool {
+        pullRequest.state == "open"
+            && pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) != .orderedSame
+            && !["dependabot[bot]", "renovate[bot]"].contains(pullRequest.user.login.lowercased())
+    }
     var reason: String? {
         guard isCandidate else { return nil }
         let size = (pullRequest.additions ?? 0) + (pullRequest.deletions ?? 0)
@@ -752,14 +1106,18 @@ struct PullRequestItem: Identifiable {
             + approvalScore + multipleReviewersScore + behindScore + requestedScore
     }
 
-    var isCandidate: Bool {
-        guard pullRequest.state == "open",
-              !pullRequest.draft,
+    func isCandidate(draftFilter: DraftFilter) -> Bool {
+        let matchesDraft: Bool
+        switch draftFilter {
+        case .readyOnly: matchesDraft = !pullRequest.draft
+        case .draftOnly: matchesDraft = pullRequest.draft
+        case .all: matchesDraft = true
+        }
+        guard isOtherAuthorsOpenPullRequest,
+              matchesDraft,
               pullRequest.mergeableState != "dirty",
               pullRequest.ciStatus != .failure,
               pullRequest.ciStatus != .error,
-              pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) != .orderedSame,
-              !["dependabot[bot]", "renovate[bot]"].contains(pullRequest.user.login.lowercased()),
               !hasCurrentHeadReviewByMe,
               !changesRequestedOnCurrentHead,
               approvalDate == nil,
@@ -767,10 +1125,70 @@ struct PullRequestItem: Identifiable {
         return true
     }
 
+    var isCandidate: Bool {
+        isCandidate(draftFilter: .readyOnly)
+    }
+
     static func isBlocked(_ pullRequest: PullRequest) -> Bool {
         let blockedLabels = Set(["blocked", "do-not-review", "wip", "hold"])
         return pullRequest.labels.contains { blockedLabels.contains($0.name.lowercased()) }
             || ["wip", "do not merge"].contains { pullRequest.title.localizedCaseInsensitiveContains($0) }
+    }
+
+    static func hasComments(
+        by login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment]
+    ) -> Bool {
+        if issueComments.contains(where: { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }) {
+            return true
+        }
+        if inlineComments.contains(where: { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }) {
+            return true
+        }
+        return reviews.contains { review in
+            guard review.user?.login.caseInsensitiveCompare(login) == .orderedSame else { return false }
+            if review.state == "COMMENTED" || review.state == "CHANGES_REQUESTED" {
+                return true
+            }
+            if let body = review.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func myApprovalStatus(
+        in reviews: [GitHubReview],
+        by login: String,
+        currentHead: String?
+    ) -> MyApprovalStatus {
+        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
+        let myDecisions = reviews.enumerated().filter { _, review in
+            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
+                && decisionStates.contains(review.state)
+        }
+        guard let latest = myDecisions.max(by: { lhs, rhs in
+            let leftDate = lhs.element.submittedAt ?? .distantPast
+            let rightDate = rhs.element.submittedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate < rightDate }
+            return lhs.offset < rhs.offset
+        })?.element else {
+            return .none
+        }
+
+        switch latest.state {
+        case "APPROVED":
+            if let currentHead, let commitId = latest.commitId, commitId != currentHead {
+                return .lost
+            }
+            return .approved
+        case "DISMISSED":
+            return .lost
+        default:
+            return .none
+        }
     }
 
     static func latestRecentApproval(
@@ -826,6 +1244,7 @@ struct PullRequest: Decodable {
     let mergeableState: String?
     let head: PullHead?
     let labels: [GitHubLabel]
+    let milestone: GitHubMilestone?
     let requestedReviewers: [GitHubUser]?
     var ciStatus: CIStatus?
     var ciError: String?
@@ -834,11 +1253,27 @@ struct PullRequest: Decodable {
 struct PullHead: Decodable { let sha: String }
 struct GitHubUser: Decodable { let login: String; let type: String? }
 struct GitHubLabel: Decodable { let name: String }
+struct GitHubMilestone: Decodable, Hashable { let title: String }
 struct GitHubReview: Decodable {
     let user: GitHubUser?
     let state: String
     let submittedAt: Date?
     let commitId: String?
+    let body: String?
+
+    init(
+        user: GitHubUser?,
+        state: String,
+        submittedAt: Date?,
+        commitId: String?,
+        body: String? = nil
+    ) {
+        self.user = user
+        self.state = state
+        self.submittedAt = submittedAt
+        self.commitId = commitId
+        self.body = body
+    }
 }
 struct GitHubComment: Decodable { let user: GitHubUser? }
 /// Resultado de `GET /search/issues`: las PR llegan con forma de issue.
@@ -861,7 +1296,8 @@ private struct SearchIssue: Decodable {
         PullRequest(
             number: number, title: title, state: state, createdAt: createdAt, updatedAt: updatedAt,
             user: user, htmlUrl: htmlUrl, draft: draft ?? false, additions: nil, deletions: nil,
-            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, requestedReviewers: nil
+            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, milestone: nil,
+            requestedReviewers: nil
         )
     }
 }
@@ -1005,6 +1441,12 @@ private struct GitHubClient {
                     || conversation.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
                     || codeComments.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
             )
+            let hasMyComments = isOpen && PullRequestItem.hasComments(
+                by: login,
+                reviews: pullReviews,
+                issueComments: conversation,
+                inlineComments: codeComments
+            )
             let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
             let approvalDate = PullRequestItem.latestRecentApproval(in: pullReviews, by: login, since: cutoff)
             let humans = pullReviews.filter {
@@ -1013,6 +1455,11 @@ private struct GitHubClient {
                 return user.type != "Bot" && !user.login.hasSuffix("[bot]")
             }
             let currentHead = fullPull.head?.sha
+            let myApprovalStatus = PullRequestItem.myApprovalStatus(
+                in: pullReviews,
+                by: login,
+                currentHead: currentHead
+            )
             let latestMyReview = pullReviews
                 .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
                 .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
@@ -1039,6 +1486,8 @@ private struct GitHubClient {
                 repository: "\(owner)/\(repository)",
                 currentUserLogin: login,
                 hasMyActivity: hasActivity,
+                hasMyComments: hasMyComments,
+                myApprovalStatus: myApprovalStatus,
                 approvalDate: approvalDate,
                 humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
                 hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
@@ -1085,6 +1534,8 @@ private struct GitHubClient {
                 repository: "\(owner)/\(repository)",
                 currentUserLogin: login,
                 hasMyActivity: false,
+                hasMyComments: false,
+                myApprovalStatus: .approved,
                 approvalDate: approvalDate,
                 humanReviewCount: 0,
                 hasCurrentHeadReviewByMe: false,

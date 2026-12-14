@@ -74,28 +74,186 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertNil(PullRequestItem.latestRecentApproval(in: [recent], by: "myuser", since: .now))
     }
 
+    func testMyApprovalStatusTracksActiveLostDismissedAndReapprovedStates() {
+        let me = GitHubUser(login: "myuser", type: "User")
+        let t1 = Date(timeIntervalSince1970: 1_000)
+        let t2 = Date(timeIntervalSince1970: 2_000)
+        let t3 = Date(timeIntervalSince1970: 3_000)
+
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [], by: "myuser", currentHead: "head-1"),
+            .none
+        )
+
+        let activeApproval = GitHubReview(user: me, state: "APPROVED", submittedAt: t1, commitId: "head-1")
+        let laterComment = GitHubReview(user: me, state: "COMMENTED", submittedAt: t2, commitId: "head-1")
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [activeApproval, laterComment], by: "myuser", currentHead: "head-1"),
+            .approved
+        )
+
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [activeApproval], by: "myuser", currentHead: "head-2"),
+            .lost
+        )
+
+        let dismissed = GitHubReview(user: me, state: "DISMISSED", submittedAt: t1, commitId: "head-1")
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [dismissed], by: "myuser", currentHead: "head-2"),
+            .lost
+        )
+
+        let reapproved = GitHubReview(user: me, state: "APPROVED", submittedAt: t2, commitId: "head-2")
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [dismissed, reapproved], by: "myuser", currentHead: "head-2"),
+            .approved
+        )
+
+        let changesRequested = GitHubReview(user: me, state: "CHANGES_REQUESTED", submittedAt: t3, commitId: "head-2")
+        XCTAssertEqual(
+            PullRequestItem.myApprovalStatus(in: [reapproved, changesRequested], by: "myuser", currentHead: "head-2"),
+            .none
+        )
+    }
+
+    func testHasCommentsDistinguishesCommentsFromPlainApproval() {
+        let me = GitHubUser(login: "myuser", type: "User")
+        let plainApproval = GitHubReview(user: me, state: "APPROVED", submittedAt: .now, commitId: "sha", body: "")
+        let approvalWithText = GitHubReview(user: me, state: "APPROVED", submittedAt: .now, commitId: "sha", body: "LGTM!")
+        let commentedReview = GitHubReview(user: me, state: "COMMENTED", submittedAt: .now, commitId: "sha")
+
+        XCTAssertFalse(PullRequestItem.hasComments(by: "myuser", reviews: [plainApproval], issueComments: [], inlineComments: []))
+        XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [approvalWithText], issueComments: [], inlineComments: []))
+        XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [commentedReview], issueComments: [], inlineComments: []))
+        XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [], issueComments: [GitHubComment(user: me)], inlineComments: []))
+        XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [], issueComments: [], inlineComments: [GitHubComment(user: me)]))
+    }
+
+    func testCandidateFilterFiltersByAuthorMilestoneAndDraftState() {
+        let pr1 = item(number: 1, draft: false, authorLogin: "alice", milestone: "Sprint 1")
+        let pr2 = item(number: 2, draft: true, authorLogin: "alice", milestone: "Sprint 1")
+        let pr3 = item(number: 3, draft: false, authorLogin: "bob", milestone: nil)
+        let pr4 = item(number: 4, draft: false, authorLogin: "bob", milestone: "Sprint 2")
+        let all = [pr1, pr2, pr3, pr4]
+
+        var byAuthor = CandidateFilter()
+        byAuthor.author = "ALICE"
+        XCTAssertEqual(byAuthor.apply(to: all).map(\.id), [1])
+
+        var draftOnly = CandidateFilter()
+        draftOnly.draftFilter = .draftOnly
+        XCTAssertEqual(draftOnly.apply(to: all).map(\.id), [2])
+
+        var allDraftStates = CandidateFilter()
+        allDraftStates.author = "alice"
+        allDraftStates.draftFilter = .all
+        XCTAssertEqual(allDraftStates.apply(to: all).map(\.id), [1, 2])
+
+        var withoutMilestone = CandidateFilter()
+        withoutMilestone.milestone = .none
+        XCTAssertEqual(withoutMilestone.apply(to: all).map(\.id), [3])
+
+        var byMilestone = CandidateFilter()
+        byMilestone.milestone = .titled("sprint 2")
+        XCTAssertEqual(byMilestone.apply(to: all).map(\.id), [4])
+    }
+
+    func testCandidateFilterSortsByCreatedAndUpdatedDates() {
+        let d1 = Date(timeIntervalSince1970: 1_000)
+        let d2 = Date(timeIntervalSince1970: 2_000)
+        let d3 = Date(timeIntervalSince1970: 3_000)
+
+        let olderRecentlyUpdated = item(number: 1, createdAt: d1, updatedAt: d3)
+        let middle = item(number: 2, createdAt: d2, updatedAt: d2)
+        let newerOldUpdate = item(number: 3, createdAt: d3, updatedAt: d1)
+        let all = [middle, newerOldUpdate, olderRecentlyUpdated]
+
+        var filter = CandidateFilter()
+        filter.sortOrder = .createdOldestFirst
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [1, 2, 3])
+
+        filter.sortOrder = .createdNewestFirst
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
+
+        filter.sortOrder = .updatedNewestFirst
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [1, 2, 3])
+
+        filter.sortOrder = .updatedOldestFirst
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
+    }
+
+    func testPrioritySwitchIncludesAndOrdersAllCommentedAndLostApprovalPullRequestsFirst() {
+        let d1 = Date(timeIntervalSince1970: 1_000)
+        let d2 = Date(timeIntervalSince1970: 2_000)
+        let d3 = Date(timeIntervalSince1970: 3_000)
+        let d4 = Date(timeIntervalSince1970: 4_000)
+
+        let plainOldest = item(number: 1, createdAt: d1)
+        let commentedOnCurrentHead = item(
+            number: 2,
+            createdAt: d3,
+            hasMyActivity: true,
+            hasMyComments: true,
+            hasCurrentHeadReviewByMe: true
+        )
+        let lostApprovalWithRecentDate = item(
+            number: 3,
+            createdAt: d2,
+            hasMyActivity: true,
+            myApprovalStatus: .lost,
+            approvalDate: d2
+        )
+        let ownCommentedPR = item(
+            number: 4,
+            createdAt: d4,
+            hasMyActivity: true,
+            hasMyComments: true,
+            authorLogin: "myuser"
+        )
+        let all = [plainOldest, commentedOnCurrentHead, lostApprovalWithRecentDate, ownCommentedPR]
+
+        // Sin el switch: solo aparece la candidata estándar.
+        XCTAssertEqual(CandidateFilter().apply(to: all).map(\.id), [1])
+
+        // Con el switch: primero todas las comentadas y con approve perdido (ordenadas por fecha),
+        // luego el resto de candidatas; nunca mis propias PR.
+        var prioritized = CandidateFilter()
+        prioritized.prioritizeCommentedAndLostApproval = true
+        XCTAssertEqual(prioritized.apply(to: all).map(\.id), [3, 2, 1])
+
+        prioritized.sortOrder = .createdNewestFirst
+        XCTAssertEqual(prioritized.apply(to: all).map(\.id), [2, 3, 1])
+    }
+
     private func item(
+        number: Int = 42,
         state: String = "open",
         draft: Bool = false,
+        createdAt: Date = .now,
+        updatedAt: Date? = .now,
         mergeableState: String? = "clean",
         ciStatus: CIStatus? = .success,
         hasMyActivity: Bool = false,
+        hasMyComments: Bool = false,
+        myApprovalStatus: MyApprovalStatus = .none,
+        approvalDate: Date? = nil,
         humanReviewCount: Int = 0,
         title: String = "Improve behavior",
         authorLogin: String = "contributor",
         labels: [GitHubLabel] = [],
+        milestone: String? = nil,
         hasCurrentHeadReviewByMe: Bool = false,
         changesRequestedOnCurrentHead: Bool = false,
         hasFixesAfterReview: Bool = false
     ) -> PullRequestItem {
         let pull = PullRequest(
-            number: 42,
+            number: number,
             title: title,
             state: state,
-            createdAt: .now,
-            updatedAt: .now,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
             user: GitHubUser(login: authorLogin, type: authorLogin.hasSuffix("[bot]") ? "Bot" : "User"),
-            htmlUrl: URL(string: "https://github.com/acme/project/pull/42")!,
+            htmlUrl: URL(string: "https://github.com/acme/project/pull/\(number)")!,
             draft: draft,
             additions: 20,
             deletions: 10,
@@ -103,6 +261,7 @@ final class CandidateFilterTests: XCTestCase {
             mergeableState: mergeableState,
             head: PullHead(sha: "abc"),
             labels: labels,
+            milestone: milestone.map(GitHubMilestone.init),
             requestedReviewers: [],
             ciStatus: ciStatus
         )
@@ -111,7 +270,9 @@ final class CandidateFilterTests: XCTestCase {
             repository: "acme/project",
             currentUserLogin: "myuser",
             hasMyActivity: hasMyActivity,
-            approvalDate: nil,
+            hasMyComments: hasMyComments,
+            myApprovalStatus: myApprovalStatus,
+            approvalDate: approvalDate,
             humanReviewCount: humanReviewCount,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
             changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
