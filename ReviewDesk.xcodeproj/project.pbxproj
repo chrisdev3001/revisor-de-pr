@@ -1,56 +1,70 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
-	objectVersion = 56;
+	classes = {
+	};
+	objectVersion = 71;
 	objects = {
-		A10000000000000000000001 /* ReviewDesk.app */ = {
-			isa = PBXFileReference;
-			explicitFileType = wrapper.application;
-			includeInIndex = 0;
-			path = ReviewDesk.app;
-			sourceTree = BUILT_PRODUCTS_DIR;
+
+/* Begin PBXBuildFile section */
+		A10000000000000000000013 /* ReviewDeskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* ReviewDeskApp.swift */; };
+		A10000000000000000000014 /* CandidateFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* CandidateFilterTests.swift */; };
+		A10000000000000000000031 /* GitHubErrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* GitHubErrorTests.swift */; };
+		A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* ApprovalSearchTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A10000000000000000000011 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000012 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1000000000000000000000D;
+			remoteInfo = ReviewDesk;
 		};
-		A10000000000000000000002 /* ReviewDeskTests.xctest */ = {
-			isa = PBXFileReference;
-			explicitFileType = wrapper.cfbundle;
-			includeInIndex = 0;
-			path = ReviewDeskTests.xctest;
-			sourceTree = BUILT_PRODUCTS_DIR;
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		A10000000000000000000001 /* ReviewDesk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReviewDesk.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000002 /* ReviewDeskTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReviewDeskTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000003 /* ReviewDeskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDeskApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000004 /* CandidateFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateFilterTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* GitHubErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubErrorTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000040 /* ApprovalSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalSearchTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A1000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A10000000000000000000003 /* ReviewDeskApp.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = ReviewDeskApp.swift;
-			sourceTree = "<group>";
+		A1000000000000000000000C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A10000000000000000000004 /* CandidateFilterTests.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = CandidateFilterTests.swift;
-			sourceTree = "<group>";
-		};
-		A10000000000000000000040 /* ApprovalSearchTests.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = ApprovalSearchTests.swift;
-			sourceTree = "<group>";
-		};
-		A10000000000000000000030 /* GitHubErrorTests.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = GitHubErrorTests.swift;
-			sourceTree = "<group>";
-		};
-		A10000000000000000000005 /* ReviewDesk.app */ = {
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A10000000000000000000005 /* ReviewDesk */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000003 /* ReviewDeskApp.swift */);
+			children = (
+				A10000000000000000000003 /* ReviewDeskApp.swift */,
+			);
 			path = ReviewDesk;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000006 /* ReviewDeskTests */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000004 /* CandidateFilterTests.swift */, A10000000000000000000030 /* GitHubErrorTests.swift */, A10000000000000000000040 /* ApprovalSearchTests.swift */,);
+			children = (
+				A10000000000000000000004 /* CandidateFilterTests.swift */,
+				A10000000000000000000030 /* GitHubErrorTests.swift */,
+				A10000000000000000000040 /* ApprovalSearchTests.swift */,
+			);
 			path = ReviewDeskTests;
 			sourceTree = "<group>";
 		};
@@ -66,208 +80,254 @@
 		A10000000000000000000008 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000005 /* ReviewDesk.app */,
+				A10000000000000000000005 /* ReviewDesk */,
 				A10000000000000000000006 /* ReviewDeskTests */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		A10000000000000000000009 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (A10000000000000000000013 /* ReviewDeskApp.swift in Sources */);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A1000000000000000000000A /* Test Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (A10000000000000000000014 /* CandidateFilterTests.swift in Sources */, A10000000000000000000031 /* GitHubErrorTests.swift in Sources */, A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */,);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A1000000000000000000000B /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = ();
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A1000000000000000000000C /* Test Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = ();
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A1000000000000000000000D /* ReviewDesk target */ = {
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1000000000000000000000D /* ReviewDesk */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000000018 /* Build configuration list for ReviewDesk target */;
+			buildConfigurationList = A10000000000000000000018 /* Build configuration list for PBXNativeTarget "ReviewDesk" */;
 			buildPhases = (
 				A10000000000000000000009 /* Sources */,
 				A1000000000000000000000B /* Frameworks */,
 				A1000000000000000000000F /* Resources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			name = ReviewDesk;
 			productName = ReviewDesk;
 			productReference = A10000000000000000000001 /* ReviewDesk.app */;
 			productType = "com.apple.product-type.application";
 		};
-		A1000000000000000000000E /* ReviewDeskTests target */ = {
+		A1000000000000000000000E /* ReviewDeskTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000000019 /* Build configuration list for ReviewDeskTests target */;
+			buildConfigurationList = A10000000000000000000019 /* Build configuration list for PBXNativeTarget "ReviewDeskTests" */;
 			buildPhases = (
-				A1000000000000000000000A /* Test Sources */,
-				A1000000000000000000000C /* Test Frameworks */,
-				A10000000000000000000010 /* Test Resources */,
+				A1000000000000000000000A /* Sources */,
+				A1000000000000000000000C /* Frameworks */,
+				A10000000000000000000010 /* Resources */,
 			);
-			buildRules = ();
-			dependencies = (A10000000000000000000015 /* Test target dependency */,);
+			buildRules = (
+			);
+			dependencies = (
+				A10000000000000000000015 /* PBXTargetDependency */,
+			);
 			name = ReviewDeskTests;
 			productName = ReviewDeskTests;
 			productReference = A10000000000000000000002 /* ReviewDeskTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		A1000000000000000000000F /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = ();
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A10000000000000000000010 /* Test Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = ();
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		A10000000000000000000011 /* ReviewDeskTests.xctest */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = A10000000000000000000012;
-			proxyType = 1;
-			remoteGlobalIDString = A1000000000000000000000D;
-			remoteInfo = ReviewDesk;
-		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
 		A10000000000000000000012 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 2720;
 				TargetAttributes = {
-					A1000000000000000000000D = { CreatedOnToolsVersion = 27.2; };
-					A1000000000000000000000E = { CreatedOnToolsVersion = 27.2; TestTargetID = A1000000000000000000000D; };
+					A1000000000000000000000D = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					A1000000000000000000000E = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = A1000000000000000000000D;
+					};
 				};
 			};
-			buildConfigurationList = A10000000000000000000017 /* Build configuration list for PBXProject */;
+			buildConfigurationList = A10000000000000000000017 /* Build configuration list for PBXProject "ReviewDesk" */;
 			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, Base,);
+			knownRegions = (
+				en,
+				Base,
+			);
 			mainGroup = A10000000000000000000008;
-			productRefGroup = A10000000000000000000007;
+			productRefGroup = A10000000000000000000007 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A1000000000000000000000D /* ReviewDesk target */,
-				A1000000000000000000000E /* ReviewDeskTests target */,
+				A1000000000000000000000D /* ReviewDesk */,
+				A1000000000000000000000E /* ReviewDeskTests */,
 			);
 		};
-		A10000000000000000000013 /* ReviewDeskApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000003; };
-		A10000000000000000000014 /* CandidateFilterTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000004; };
-		A10000000000000000000031 /* GitHubErrorTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000030; };
-		A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = A10000000000000000000040; };
-		A10000000000000000000015 /* Test target dependency */ = {
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1000000000000000000000F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A10000000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000013 /* ReviewDeskApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000014 /* CandidateFilterTests.swift in Sources */,
+				A10000000000000000000031 /* GitHubErrorTests.swift in Sources */,
+				A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A10000000000000000000015 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = A1000000000000000000000D;
-			targetProxy = A10000000000000000000011;
+			target = A1000000000000000000000D /* ReviewDesk */;
+			targetProxy = A10000000000000000000011 /* PBXContainerItemProxy */;
 		};
-		A10000000000000000000016 /* ReviewDesk target */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = A10000000000000000000012;
-			proxyType = 1;
-			remoteGlobalIDString = A1000000000000000000000D;
-			remoteInfo = ReviewDesk;
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A1000000000000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
 		};
-		A10000000000000000000017 /* Project config list */ = {
+		A1000000000000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A1000000000000000000001C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReviewDesk/ReviewDesk.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = N6WQL2797X;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_TESTABILITY = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Review Desk";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A1000000000000000000001D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReviewDesk/ReviewDesk.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = N6WQL2797X;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Review Desk";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A1000000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = N6WQL2797X;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ReviewDesk.app/Contents/MacOS/ReviewDesk";
+			};
+			name = Debug;
+		};
+		A1000000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = N6WQL2797X;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ReviewDesk.app/Contents/MacOS/ReviewDesk";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10000000000000000000017 /* Build configuration list for PBXProject "ReviewDesk" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A1000000000000000000001A, A1000000000000000000001B,);
+			buildConfigurations = (
+				A1000000000000000000001A /* Debug */,
+				A1000000000000000000001B /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000000018 /* App config list */ = {
+		A10000000000000000000018 /* Build configuration list for PBXNativeTarget "ReviewDesk" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A1000000000000000000001C, A1000000000000000000001D,);
+			buildConfigurations = (
+				A1000000000000000000001C /* Debug */,
+				A1000000000000000000001D /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000000019 /* Test config list */ = {
+		A10000000000000000000019 /* Build configuration list for PBXNativeTarget "ReviewDeskTests" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A1000000000000000000001E, A1000000000000000000001F,);
+			buildConfigurations = (
+				A1000000000000000000001E /* Debug */,
+				A1000000000000000000001F /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		A1000000000000000000001A /* Project Debug */ = {
-			isa = XCBuildConfiguration; buildSettings = { MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; };
-			name = Debug;
-		};
-		A1000000000000000000001B /* Project Release */ = {
-			isa = XCBuildConfiguration; buildSettings = { MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; };
-			name = Release;
-		};
-		A1000000000000000000001C /* App Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				ENABLE_TESTABILITY = YES;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_CFBundleDisplayName = "Review Desk";
-				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.app;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				ENABLE_APP_SANDBOX = YES;
-				CODE_SIGN_ENTITLEMENTS = ReviewDesk/ReviewDesk.entitlements;
-			};
-			name = Debug;
-		};
-		A1000000000000000000001D /* App Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_CFBundleDisplayName = "Review Desk";
-				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.app;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				ENABLE_APP_SANDBOX = YES;
-				CODE_SIGN_ENTITLEMENTS = ReviewDesk/ReviewDesk.entitlements;
-			};
-			name = Release;
-		};
-		A1000000000000000000001E /* Tests Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.tests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ReviewDesk.app/Contents/MacOS/ReviewDesk";
-				BUNDLE_LOADER = "$(TEST_HOST)";
-			};
-			name = Debug;
-		};
-		A1000000000000000000001F /* Tests Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.reviewdesk.tests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_VERSION = 5.0;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ReviewDesk.app/Contents/MacOS/ReviewDesk";
-				BUNDLE_LOADER = "$(TEST_HOST)";
-			};
-			name = Release;
-		};
+/* End XCConfigurationList section */
 	};
 	rootObject = A10000000000000000000012 /* Project object */;
 }

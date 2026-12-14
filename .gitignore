@@ -3,3 +3,8 @@ build/
 xcuserdata/
 # Copia suelta de un bundle compilado, no es código fuente
 /Contents/
+
+# Salida de scripts/release.sh
+/dist/
+# Exportaciones de Xcode (Export Notarized App)
+/ReviewDesk 20*/
