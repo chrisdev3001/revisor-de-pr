@@ -19,7 +19,10 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertFalse(item(mergeableState: "dirty").isCandidate)
         XCTAssertFalse(item(ciStatus: .failure).isCandidate)
         XCTAssertFalse(item(ciStatus: .error).isCandidate)
-        XCTAssertTrue(item(hasMyActivity: true).isCandidate)
+        XCTAssertFalse(item(hasMyActivity: true).isCandidate)
+        XCTAssertFalse(item(hasMyComments: true).isCandidate)
+        XCTAssertFalse(item(myApprovalStatus: .approved).isCandidate)
+        XCTAssertFalse(item(myApprovalStatus: .lost).isCandidate)
         XCTAssertTrue(item(humanReviewCount: 1).isCandidate)
         XCTAssertFalse(item(hasCurrentHeadReviewByMe: true).isCandidate)
         XCTAssertFalse(item(changesRequestedOnCurrentHead: true).isCandidate)
@@ -30,7 +33,7 @@ final class CandidateFilterTests: XCTestCase {
     }
 
     func testAReviewOnAnOlderCommitRemainsEligibleForRereview() {
-        let rereview = item(hasMyActivity: true, humanReviewCount: 1, hasFixesAfterReview: true)
+        let rereview = item(hasMyActivity: false, humanReviewCount: 1, hasFixesAfterReview: true)
 
         XCTAssertTrue(rereview.isCandidate)
         XCTAssertTrue(rereview.reason?.contains("re-review: commits posteriores a reviews") == true)
@@ -182,47 +185,47 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
     }
 
-    func testPrioritySwitchIncludesAndOrdersAllCommentedAndLostApprovalPullRequestsFirst() {
+    func testCommentedTabContainsAllCommentedAndApprovedPRsAndCanPrioritizeLostApprovals() {
         let d1 = Date(timeIntervalSince1970: 1_000)
         let d2 = Date(timeIntervalSince1970: 2_000)
         let d3 = Date(timeIntervalSince1970: 3_000)
         let d4 = Date(timeIntervalSince1970: 4_000)
 
-        let plainOldest = item(number: 1, createdAt: d1)
-        let commentedOnCurrentHead = item(
+        let unreviewed = item(number: 1, createdAt: d1)
+        let commentedOnly = item(
             number: 2,
             createdAt: d3,
             hasMyActivity: true,
             hasMyComments: true,
             hasCurrentHeadReviewByMe: true
         )
-        let lostApprovalWithRecentDate = item(
+        let lostApproval = item(
             number: 3,
             createdAt: d2,
             hasMyActivity: true,
             myApprovalStatus: .lost,
             approvalDate: d2
         )
-        let ownCommentedPR = item(
+        let approvedOpen = item(
             number: 4,
             createdAt: d4,
             hasMyActivity: true,
-            hasMyComments: true,
-            authorLogin: "myuser"
+            myApprovalStatus: .approved,
+            approvalDate: d4
         )
-        let all = [plainOldest, commentedOnCurrentHead, lostApprovalWithRecentDate, ownCommentedPR]
+        let all = [unreviewed, commentedOnly, lostApproval, approvedOpen]
 
-        // Sin el switch: solo aparece la candidata estándar.
+        // "Para revisar" solo incluye las que nunca he comentado ni aprobado.
         XCTAssertEqual(CandidateFilter().apply(to: all).map(\.id), [1])
 
-        // Con el switch: primero todas las comentadas y con approve perdido (ordenadas por fecha),
-        // luego el resto de candidatas; nunca mis propias PR.
-        var prioritized = CandidateFilter()
-        prioritized.prioritizeCommentedAndLostApproval = true
-        XCTAssertEqual(prioritized.apply(to: all).map(\.id), [3, 2, 1])
+        // "Comentadas" contiene las comentadas, aprobadas abiertas y con approve perdido.
+        var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+        XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [4, 2, 3])
+        XCTAssertEqual(commentedFilter.lostApprovalCount(in: all), 1)
 
-        prioritized.sortOrder = .createdNewestFirst
-        XCTAssertEqual(prioritized.apply(to: all).map(\.id), [2, 3, 1])
+        // Con el switch de approve perdido primero, #3 sube al principio.
+        commentedFilter.prioritizeLostApproval = true
+        XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [3, 4, 2])
     }
 
     private func item(

@@ -19,7 +19,7 @@ final class ApprovalSearchTests: XCTestCase {
         )
         XCTAssertEqual(
             query,
-            "is:pr repo:acme/project reviewed-by:myuser updated:2026-10-31T23:00:00+00:00..2026-11-30T22:59:59+00:00"
+            "is:pr is:merged repo:acme/project reviewed-by:myuser updated:2026-10-31T23:00:00+00:00..2026-11-30T22:59:59+00:00"
         )
     }
 
