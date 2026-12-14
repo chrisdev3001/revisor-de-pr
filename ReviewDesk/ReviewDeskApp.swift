@@ -582,10 +582,10 @@ private struct PullRequestRow: View {
     }
 
     var body: some View {
-        Button {
-            NSWorkspace.shared.open(item.pullRequest.htmlUrl)
-        } label: {
-            HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                NSWorkspace.shared.open(item.pullRequest.htmlUrl)
+            } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.pullRequest.title)
@@ -628,38 +628,46 @@ private struct PullRequestRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if showStatusColumns {
-                    Color.clear
-                        .frame(width: 68, height: 20)
-                        .overlay {
-                            if item.hasMyComments {
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showStatusColumns {
+                Color.clear
+                    .frame(width: 68, height: 24)
+                    .overlay {
+                        if item.hasMyComments {
+                            Button {
+                                NSWorkspace.shared.open(item.latestMyCommentUrl ?? item.pullRequest.htmlUrl)
+                            } label: {
                                 Image(systemName: "bubble.left.fill")
                                     .foregroundStyle(.blue)
-                                    .help("Ya has comentado en esta PR")
+                                    .padding(4)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .help("Abrir tu último comentario en GitHub")
                         }
+                    }
 
-                    Color.clear
-                        .frame(width: 60, height: 20)
-                        .overlay {
-                            switch item.myApprovalStatus {
-                            case .approved:
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                                    .help("Aprobada por ti (pendiente de merge)")
-                            case .lost:
-                                Image(systemName: "checkmark.circle.badge.xmark")
-                                    .foregroundStyle(.orange)
-                                    .help("Perdió tu aprobación")
-                            case .none:
-                                EmptyView()
-                            }
+                Color.clear
+                    .frame(width: 60, height: 24)
+                    .overlay {
+                        switch item.myApprovalStatus {
+                        case .approved:
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .help("Aprobada por ti (pendiente de merge)")
+                        case .lost:
+                            Image(systemName: "checkmark.circle.badge.xmark")
+                                .foregroundStyle(.orange)
+                                .help("Perdió tu aprobación")
+                        case .none:
+                            EmptyView()
                         }
-                }
+                    }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .padding(.vertical, 4)
     }
 }
@@ -1330,6 +1338,7 @@ struct PullRequestItem: Identifiable {
     let currentUserLogin: String
     let hasMyActivity: Bool
     let hasMyComments: Bool
+    let latestMyCommentUrl: URL?
     let myApprovalStatus: MyApprovalStatus
     let approvalDate: Date?
     let humanReviewCount: Int
@@ -1427,14 +1436,53 @@ struct PullRequestItem: Identifiable {
         }
         return reviews.contains { review in
             guard review.user?.login.caseInsensitiveCompare(login) == .orderedSame else { return false }
-            if review.state == "COMMENTED" || review.state == "CHANGES_REQUESTED" {
-                return true
-            }
-            if let body = review.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
-                return true
-            }
-            return false
+            return isCommentReview(review)
         }
+    }
+
+    private static func isCommentReview(_ review: GitHubReview) -> Bool {
+        if review.state == "COMMENTED" || review.state == "CHANGES_REQUESTED" {
+            return true
+        }
+        if let body = review.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    static func latestCommentURL(
+        by login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment]
+    ) -> URL? {
+        var candidates: [(date: Date, order: Int, url: URL)] = []
+        var order = 0
+
+        for comment in issueComments {
+            guard comment.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  let url = comment.htmlUrl else { continue }
+            candidates.append((comment.createdAt ?? .distantPast, order, url))
+            order += 1
+        }
+        for comment in inlineComments {
+            guard comment.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  let url = comment.htmlUrl else { continue }
+            candidates.append((comment.createdAt ?? .distantPast, order, url))
+            order += 1
+        }
+        for review in reviews {
+            guard review.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  isCommentReview(review),
+                  let url = review.htmlUrl else { continue }
+            candidates.append((review.submittedAt ?? .distantPast, order, url))
+            order += 1
+        }
+
+        return candidates.max { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date < rhs.date }
+            return lhs.order < rhs.order
+        }?.url
     }
 
     static func myApprovalStatus(
@@ -1458,9 +1506,8 @@ struct PullRequestItem: Identifiable {
 
         switch latest.state {
         case "APPROVED":
-            if let currentHead, let commitId = latest.commitId, commitId != currentHead {
-                return .lost
-            }
+            // GitHub pasa la review a DISMISSED cuando nuevos cambios invalidan el approve;
+            // si sigue en APPROVED (p. ej. tras un Update branch), el check sigue vigente.
             return .approved
         case "DISMISSED":
             return .lost
@@ -1538,22 +1585,35 @@ struct GitHubReview: Decodable {
     let submittedAt: Date?
     let commitId: String?
     let body: String?
+    let htmlUrl: URL?
 
     init(
         user: GitHubUser?,
         state: String,
         submittedAt: Date?,
         commitId: String?,
-        body: String? = nil
+        body: String? = nil,
+        htmlUrl: URL? = nil
     ) {
         self.user = user
         self.state = state
         self.submittedAt = submittedAt
         self.commitId = commitId
         self.body = body
+        self.htmlUrl = htmlUrl
     }
 }
-struct GitHubComment: Decodable { let user: GitHubUser? }
+struct GitHubComment: Decodable {
+    let user: GitHubUser?
+    let htmlUrl: URL?
+    let createdAt: Date?
+
+    init(user: GitHubUser?, htmlUrl: URL? = nil, createdAt: Date? = nil) {
+        self.user = user
+        self.htmlUrl = htmlUrl
+        self.createdAt = createdAt
+    }
+}
 /// Resultado de `GET /search/issues`: las PR llegan con forma de issue.
 private struct SearchResult: Decodable {
     let totalCount: Int
@@ -1766,6 +1826,12 @@ private struct GitHubClient: Sendable {
             issueComments: conversation,
             inlineComments: codeComments
         )
+        let latestMyCommentUrl = isOpen ? PullRequestItem.latestCommentURL(
+            by: login,
+            reviews: pullReviews,
+            issueComments: conversation,
+            inlineComments: codeComments
+        ) : nil
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
         let approvalDate = PullRequestItem.latestRecentApproval(in: pullReviews, by: login, since: cutoff)
         let humans = pullReviews.filter {
@@ -1806,6 +1872,7 @@ private struct GitHubClient: Sendable {
             currentUserLogin: login,
             hasMyActivity: hasActivity,
             hasMyComments: hasMyComments,
+            latestMyCommentUrl: latestMyCommentUrl,
             myApprovalStatus: myApprovalStatus,
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
@@ -1901,6 +1968,7 @@ private struct GitHubClient: Sendable {
             currentUserLogin: login,
             hasMyActivity: false,
             hasMyComments: false,
+            latestMyCommentUrl: nil,
             myApprovalStatus: .approved,
             approvalDate: approvalDate,
             humanReviewCount: 0,

@@ -95,9 +95,10 @@ final class CandidateFilterTests: XCTestCase {
             .approved
         )
 
+        // Si GitHub mantiene el estado en APPROVED aunque cambie el head (p. ej. Update branch), sigue aprobada.
         XCTAssertEqual(
             PullRequestItem.myApprovalStatus(in: [activeApproval], by: "myuser", currentHead: "head-2"),
-            .lost
+            .approved
         )
 
         let dismissed = GitHubReview(user: me, state: "DISMISSED", submittedAt: t1, commitId: "head-1")
@@ -130,6 +131,53 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [commentedReview], issueComments: [], inlineComments: []))
         XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [], issueComments: [GitHubComment(user: me)], inlineComments: []))
         XCTAssertTrue(PullRequestItem.hasComments(by: "myuser", reviews: [], issueComments: [], inlineComments: [GitHubComment(user: me)]))
+    }
+
+    func testLatestCommentURLPicksMostRecentCommentOrReviewByCurrentUser() {
+        let me = GitHubUser(login: "myuser", type: "User")
+        let other = GitHubUser(login: "other", type: "User")
+        let t1 = Date(timeIntervalSince1970: 1_000)
+        let t2 = Date(timeIntervalSince1970: 2_000)
+        let t3 = Date(timeIntervalSince1970: 3_000)
+        let issueURL = URL(string: "https://github.com/acme/project/pull/1#issuecomment-1")!
+        let inlineURL = URL(string: "https://github.com/acme/project/pull/1#discussion_r2")!
+        let reviewURL = URL(string: "https://github.com/acme/project/pull/1#pullrequestreview-3")!
+        let plainApproveURL = URL(string: "https://github.com/acme/project/pull/1#pullrequestreview-4")!
+
+        let issueComment = GitHubComment(user: me, htmlUrl: issueURL, createdAt: t1)
+        let inlineComment = GitHubComment(user: me, htmlUrl: inlineURL, createdAt: t3)
+        let reviewComment = GitHubReview(user: me, state: "COMMENTED", submittedAt: t2, commitId: "sha", htmlUrl: reviewURL)
+        let plainApprove = GitHubReview(
+            user: me,
+            state: "APPROVED",
+            submittedAt: Date(timeIntervalSince1970: 4_000),
+            commitId: "sha",
+            body: "",
+            htmlUrl: plainApproveURL
+        )
+        let otherComment = GitHubComment(
+            user: other,
+            htmlUrl: URL(string: "https://github.com/acme/project/pull/1#issuecomment-99")!,
+            createdAt: Date(timeIntervalSince1970: 5_000)
+        )
+
+        XCTAssertEqual(
+            PullRequestItem.latestCommentURL(
+                by: "myuser",
+                reviews: [reviewComment, plainApprove],
+                issueComments: [issueComment, otherComment],
+                inlineComments: [inlineComment]
+            ),
+            inlineURL
+        )
+        XCTAssertNil(
+            PullRequestItem.latestCommentURL(
+                by: "myuser",
+                reviews: [plainApprove],
+                issueComments: [otherComment],
+                inlineComments: []
+            )
+        )
     }
 
     func testCandidateFilterFiltersByAuthorMilestoneAndDraftState() {
@@ -274,6 +322,7 @@ final class CandidateFilterTests: XCTestCase {
             currentUserLogin: "myuser",
             hasMyActivity: hasMyActivity,
             hasMyComments: hasMyComments,
+            latestMyCommentUrl: nil,
             myApprovalStatus: myApprovalStatus,
             approvalDate: approvalDate,
             humanReviewCount: humanReviewCount,
