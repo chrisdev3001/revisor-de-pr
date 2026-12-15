@@ -261,16 +261,42 @@ private struct ApprovedList: View {
     @EnvironmentObject private var model: ReviewDeskModel
 
     var body: some View {
+        VStack(spacing: 0) {
+            PullRequestFilterBar(
+                filter: $model.approvedFilter,
+                authors: model.filterAuthors(for: .approved),
+                milestones: model.filterMilestones(for: .approved),
+                resultCount: model.items(for: .approved).count,
+                defaultDraft: CandidateFilter.approvedDefault.draftFilter,
+                defaultSort: CandidateFilter.approvedDefault.sortOrder,
+                showsDraftFilter: false,
+                sortOrders: CandidateSortOrder.approvedOptions
+            )
+            Divider()
+            PullRequestTableHeader(showsActionColumn: false)
+            Divider()
+            monthList
+        }
+    }
+
+    private var monthList: some View {
         List {
             ForEach(model.approvedMonths, id: \.month) { month in
                 Section(month.month.formatted(.dateTime.month(.wide).year())) {
                     if month.items.isEmpty {
-                        Text("Sin PR aprobadas y mergeadas este mes")
+                        Text(model.approvedFilter.narrowsApproved
+                            ? "Ninguna PR de este mes coincide con los filtros"
+                            : "Sin PR aprobadas y mergeadas este mes")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(month.items) { item in
-                            PullRequestRow(item: item)
+                            PullRequestRow(
+                                item: item,
+                                showStatusColumns: true,
+                                showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
+                                showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
+                            )
                         }
                     }
                 }
@@ -299,6 +325,12 @@ private struct ApprovedList: View {
                 Button("Reintentar") { model.requestOlderApprovals() }
             }
             .padding(.vertical, 4)
+        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved && !model.isLoadingOlderApprovals {
+            // Filtrando, un mes puede quedar vacío y la fila seguiría visible:
+            // se carga a mano para no recorrer todo el historial de golpe.
+            Button("Cargar el mes anterior") { model.requestOlderApprovals() }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
         } else if model.hasMoreApprovals {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -360,7 +392,10 @@ private struct PullRequestFilterBar: View {
     let resultCount: Int
     let defaultDraft: DraftFilter
     let defaultSort: CandidateSortOrder
-    let lostApprovalCount: Int?
+    var lostApprovalCount: Int?
+    /// «Aprobadas» lo oculta: una PR mergeada nunca está en draft.
+    var showsDraftFilter = true
+    var sortOrders = CandidateSortOrder.openOptions
 
     private var authorLabel: String {
         filter.author.map { "@\($0)" } ?? "Autor: Todos"
@@ -381,15 +416,17 @@ private struct PullRequestFilterBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Picker("Estado", selection: $filter.draftFilter) {
-                    ForEach(DraftFilter.allCases) { option in
-                        Text(option.title).tag(option)
+                if showsDraftFilter {
+                    Picker("Estado", selection: $filter.draftFilter) {
+                        ForEach(DraftFilter.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
+                    .help("Filtrar por PR abiertas listas para revisar o en borrador (Draft)")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 210)
-                .help("Filtrar por PR abiertas listas para revisar o en borrador (Draft)")
 
                 Menu {
                     Button {
@@ -473,7 +510,7 @@ private struct PullRequestFilterBar: View {
                 Spacer(minLength: 8)
 
                 Menu {
-                    ForEach(CandidateSortOrder.allCases) { order in
+                    ForEach(sortOrders) { order in
                         Button {
                             filter.sortOrder = order
                         } label: {
@@ -566,6 +603,8 @@ enum PullRequestReviewURL {
 }
 
 private struct PullRequestTableHeader: View {
+    var showsActionColumn = true
+
     var body: some View {
         HStack(spacing: 12) {
             Text("Pull Request")
@@ -576,8 +615,10 @@ private struct PullRequestTableHeader: View {
                 .frame(width: 68, alignment: .center)
             Text("Approve")
                 .frame(width: 60, alignment: .center)
-            Text("Acción")
-                .frame(width: 88, alignment: .center)
+            if showsActionColumn {
+                Text("Acción")
+                    .frame(width: 88, alignment: .center)
+            }
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
@@ -592,6 +633,8 @@ private struct PullRequestRow: View {
     let item: PullRequestItem
     var showStatusColumns: Bool = false
     var showsUpdatedDate: Bool = false
+    /// En «Aprobadas», la fecha de aprobación mientras se ordene por ella.
+    var showsApprovalDate: Bool = false
     var showsApproveButton: Bool = false
     var highlightsVisited: Bool = false
 
@@ -600,7 +643,7 @@ private struct PullRequestRow: View {
     }
 
     private var displayedDateText: String {
-        if showStatusColumns {
+        if showStatusColumns && !showsApprovalDate {
             if showsUpdatedDate {
                 let updated = item.pullRequest.updatedAt ?? item.pullRequest.createdAt
                 return "Act. \(updated.formatted(date: .abbreviated, time: .omitted))"
@@ -715,9 +758,14 @@ private struct PullRequestRow: View {
                     .overlay {
                         switch item.myApprovalStatus {
                         case .approved:
+                            // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
+                            // «Aprobadas», que busca solo PR mergeadas.
+                            let isMerged = item.pullRequest.state != "open"
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .help("Aprobada por ti (pendiente de merge)")
+                                .foregroundStyle(isMerged ? .purple : .green)
+                                .help(isMerged
+                                    ? "Aprobada por ti · Merged"
+                                    : "Aprobada por ti (pendiente de merge)")
                         case .lost:
                             Image(systemName: "checkmark.circle.badge.xmark")
                                 .foregroundStyle(.orange)
@@ -1031,6 +1079,7 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var notice: String?
     @Published var candidateFilter = CandidateFilter()
     @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+    @Published var approvedFilter = CandidateFilter.approvedDefault
     /// URL de las PR que ya he abierto desde la app, como los enlaces visitados.
     @Published private(set) var visitedPullRequests = Set(
         UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
@@ -1186,7 +1235,8 @@ final class ReviewDeskModel: ObservableObject {
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.author
         case .approved:
-            return []
+            base = loadedApprovals
+            selected = approvedFilter.author
         }
         var logins = Set(base.map(\.pullRequest.user.login))
         if let selected { logins.insert(selected) }
@@ -1204,20 +1254,27 @@ final class ReviewDeskModel: ObservableObject {
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.milestone
         case .approved:
-            return []
+            base = loadedApprovals
+            selected = approvedFilter.milestone
         }
         var titles = Set(base.compactMap { $0.pullRequest.milestone?.title })
         if case .titled(let title) = selected { titles.insert(title) }
         return titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// Meses cargados en «Aprobadas», del actual hacia atrás, con sus PR
-    /// ordenadas por fecha de aprobación (más reciente primero).
+    /// PR aprobadas de los meses ya cargados, sin filtrar.
+    private var loadedApprovals: [PullRequestItem] {
+        guard let approvalsLoadedSince else { return [] }
+        return approvals.values.filter { $0.date >= approvalsLoadedSince }
+    }
+
+    /// Meses cargados en «Aprobadas», del actual hacia atrás. El filtro y el
+    /// orden se aplican dentro de cada mes.
     var approvedMonths: [(month: Date, items: [PullRequestItem])] {
         guard let approvalsLoadedSince else { return [] }
         let byMonth = Dictionary(grouping: approvals.values) { ApprovalSearch.startOfMonth($0.date) }
         return ApprovalSearch.months(from: .now, through: approvalsLoadedSince).map { month in
-            (month, (byMonth[month] ?? []).sorted { $0.date > $1.date })
+            (month, approvedFilter.applyToApproved(to: byMonth[month] ?? []))
         }
     }
 
@@ -1303,6 +1360,7 @@ final class ReviewDeskModel: ObservableObject {
             lastUpdated = nil
             candidateFilter = CandidateFilter()
             commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+            approvedFilter = .approvedDefault
             resetApprovals()
         }
         if pullRequests.isEmpty { phase = .loading }
@@ -1489,6 +1547,14 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     case createdNewestFirst
     case updatedNewestFirst
     case updatedOldestFirst
+    case approvedNewestFirst
+    case approvedOldestFirst
+
+    /// «Para revisar» y «Comentadas» no ordenan por fecha de aprobación.
+    static let openOptions: [CandidateSortOrder] = [
+        .createdOldestFirst, .createdNewestFirst, .updatedNewestFirst, .updatedOldestFirst
+    ]
+    static let approvedOptions: [CandidateSortOrder] = [.approvedNewestFirst, .approvedOldestFirst] + openOptions
 
     var id: String { rawValue }
     var title: String {
@@ -1497,34 +1563,44 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
         case .createdNewestFirst: "Creación: más recientes"
         case .updatedNewestFirst: "Actualización: más recientes"
         case .updatedOldestFirst: "Actualización: más antiguas"
+        case .approvedNewestFirst: "Aprobación: más recientes"
+        case .approvedOldestFirst: "Aprobación: más antiguas"
         }
     }
 
     var isAscending: Bool {
         switch self {
-        case .createdOldestFirst, .updatedOldestFirst: true
-        case .createdNewestFirst, .updatedNewestFirst: false
+        case .createdOldestFirst, .updatedOldestFirst, .approvedOldestFirst: true
+        case .createdNewestFirst, .updatedNewestFirst, .approvedNewestFirst: false
         }
     }
 
     var usesUpdatedDate: Bool {
         switch self {
         case .updatedNewestFirst, .updatedOldestFirst: true
-        case .createdOldestFirst, .createdNewestFirst: false
+        case .createdOldestFirst, .createdNewestFirst, .approvedNewestFirst, .approvedOldestFirst: false
         }
     }
 
-    func date(for pullRequest: PullRequest) -> Date {
+    var usesApprovalDate: Bool {
+        self == .approvedNewestFirst || self == .approvedOldestFirst
+    }
+
+    func date(for item: PullRequestItem) -> Date {
         switch self {
         case .createdOldestFirst, .createdNewestFirst:
-            pullRequest.createdAt
+            item.pullRequest.createdAt
         case .updatedNewestFirst, .updatedOldestFirst:
-            pullRequest.updatedAt ?? pullRequest.createdAt
+            item.pullRequest.updatedAt ?? item.pullRequest.createdAt
+        case .approvedNewestFirst, .approvedOldestFirst:
+            item.date
         }
     }
 }
 
 struct CandidateFilter: Equatable {
+    static let approvedDefault = CandidateFilter(draftFilter: .all, sortOrder: .approvedNewestFirst)
+
     var author: String?
     var milestone: MilestoneFilter = .all
     var draftFilter: DraftFilter = .readyOnly
@@ -1566,6 +1642,16 @@ struct CandidateFilter: Equatable {
         }
     }
 
+    /// Hay un filtro que puede dejar fuera PR de «Aprobadas» (el orden no cuenta).
+    var narrowsApproved: Bool { author != nil || milestone != .all }
+
+    func applyToApproved(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            matchesAuthor(item.pullRequest) && matchesMilestone(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: false)
+    }
+
     func lostApprovalCount(in items: [PullRequestItem]) -> Int {
         items.filter { item in
             item.belongsInCommented
@@ -1600,8 +1686,8 @@ struct CandidateFilter: Equatable {
             if prioritizeLostApproval && lhs.hasLostMyApproval != rhs.hasLostMyApproval {
                 return lhs.hasLostMyApproval
             }
-            let lhsDate = sortOrder.date(for: lhs.pullRequest)
-            let rhsDate = sortOrder.date(for: rhs.pullRequest)
+            let lhsDate = sortOrder.date(for: lhs)
+            let rhsDate = sortOrder.date(for: rhs)
             if lhsDate != rhsDate {
                 return sortOrder.isAscending ? lhsDate < rhsDate : lhsDate > rhsDate
             }
@@ -1986,12 +2072,13 @@ private struct SearchIssue: Decodable {
     let htmlUrl: URL
     let draft: Bool?
     let labels: [GitHubLabel]
+    let milestone: GitHubMilestone?
 
     var pullRequest: PullRequest {
         PullRequest(
             number: number, title: title, state: state, createdAt: createdAt, updatedAt: updatedAt,
             user: user, htmlUrl: htmlUrl, draft: draft ?? false, additions: nil, deletions: nil,
-            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, milestone: nil,
+            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, milestone: milestone,
             requestedReviewers: nil
         )
     }
@@ -2248,25 +2335,12 @@ private struct GitHubClient: Sendable {
             currentHead: currentHead
         )
         let belongsInCommented = isOpen && (hasActivity || hasMyComments || myApprovalStatus != .none)
-        let findings: PullRequestFindings?
-        if belongsInCommented && !codeComments.isEmpty {
-            do {
-                let threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
-                findings = PullRequestFindings.summarize(
-                    threads: threads,
-                    pullRequestAuthor: pull.user.login
-                )
-            } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
-                throw error
-            } catch {
-                findings = PullRequestFindings.summarize(
-                    inlineComments: codeComments,
-                    pullRequestAuthor: pull.user.login
-                )
-            }
-        } else {
-            findings = nil
-        }
+        let findings = belongsInCommented
+            ? try await loadFindings(
+                owner: owner, repository: repository, number: number,
+                author: pull.user.login, inlineComments: codeComments
+            )
+            : nil
         let latestMyReview = pullReviews
             .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
             .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
@@ -2307,6 +2381,26 @@ private struct GitHubClient: Sendable {
                 $0.login.caseInsensitiveCompare(login) == .orderedSame
             } ?? false
         )
+    }
+
+    /// Hallazgos de los hilos de review. Si GraphQL falla (salvo rate limit o
+    /// 401) se calculan con los comentarios en línea, sin saber si están resueltos.
+    private func loadFindings(
+        owner: String,
+        repository: String,
+        number: Int,
+        author: String,
+        inlineComments: [GitHubComment]
+    ) async throws -> PullRequestFindings? {
+        guard !inlineComments.isEmpty else { return nil }
+        do {
+            let threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
+            return PullRequestFindings.summarize(threads: threads, pullRequestAuthor: author)
+        } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
+            throw error
+        } catch {
+            return PullRequestFindings.summarize(inlineComments: inlineComments, pullRequestAuthor: author)
+        }
     }
 
     private func fetchReviewThreads(
@@ -2459,15 +2553,31 @@ private struct GitHubClient: Sendable {
         guard let approvalDate = PullRequestItem.latestRecentApproval(
             in: reviews, by: login, since: .distantPast
         ) else { return nil }
+        // Solo para las aprobadas: comentarios e hilos para las columnas de estado.
+        async let issueCommentsTask: [GitHubComment] = getAllPages(
+            "/repos/\(owner)/\(repository)/issues/\(issue.number)/comments?per_page=100"
+        )
+        async let inlineCommentsTask: [GitHubComment] = getAllPages(
+            "/repos/\(owner)/\(repository)/pulls/\(issue.number)/comments?per_page=100"
+        )
+        let (conversation, codeComments) = try await (issueCommentsTask, inlineCommentsTask)
+        let findings = try await loadFindings(
+            owner: owner, repository: repository, number: issue.number,
+            author: issue.user.login, inlineComments: codeComments
+        )
         return PullRequestItem(
             pullRequest: issue.pullRequest,
             repository: "\(owner)/\(repository)",
             currentUserLogin: login,
             hasMyActivity: false,
-            hasMyComments: false,
-            latestMyCommentUrl: nil,
-            myApprovalStatus: .approved,
-            findings: nil,
+            hasMyComments: PullRequestItem.hasComments(
+                by: login, reviews: reviews, issueComments: conversation, inlineComments: codeComments
+            ),
+            latestMyCommentUrl: PullRequestItem.latestCommentURL(
+                by: login, reviews: reviews, issueComments: conversation, inlineComments: codeComments
+            ),
+            myApprovalStatus: PullRequestItem.myApprovalStatus(in: reviews, by: login, currentHead: nil),
+            findings: findings,
             approvalDate: approvalDate,
             humanReviewCount: 0,
             hasCurrentHeadReviewByMe: false,

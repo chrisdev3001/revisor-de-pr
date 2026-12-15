@@ -233,6 +233,26 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
     }
 
+    func testApprovedFilterFiltersByAuthorAndSortsByApprovalDate() {
+        let d1 = Date(timeIntervalSince1970: 1_000)
+        let d2 = Date(timeIntervalSince1970: 2_000)
+        let all = [
+            item(number: 1, state: "closed", createdAt: d2, approvalDate: d1),
+            item(number: 2, state: "closed", createdAt: d1, approvalDate: d2),
+            item(number: 3, state: "closed", approvalDate: d2, authorLogin: "bob")
+        ]
+
+        var filter = CandidateFilter.approvedDefault
+        filter.author = "contributor"
+        XCTAssertEqual(filter.applyToApproved(to: all).map(\.id), [2, 1])
+
+        filter.sortOrder = .approvedOldestFirst
+        XCTAssertEqual(filter.applyToApproved(to: all).map(\.id), [1, 2])
+
+        filter.sortOrder = .createdNewestFirst
+        XCTAssertEqual(filter.applyToApproved(to: all).map(\.id), [1, 2])
+    }
+
     func testCommentedTabContainsAllCommentedAndApprovedPRsAndCanPrioritizeLostApprovals() {
         let d1 = Date(timeIntervalSince1970: 1_000)
         let d2 = Date(timeIntervalSince1970: 2_000)
