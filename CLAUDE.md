@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Review Desk: a native macOS (14+) SwiftUI app that lists a GitHub repo's pull requests in three sections: **Comentadas** (PRs I've commented on), **Para revisar** (review candidates) and **Aprobadas** (PRs I approved, loaded month by month). It makes only `GET` requests to the GitHub REST API. Opening a PR is handed off to the default browser. The UI text, code comments and README are in Spanish; keep new user-facing strings in Spanish.
+Review Desk: a native macOS (14+) SwiftUI app that lists a GitHub repo's pull requests in four sections: **Comentadas** (PRs I've commented on), **Mis PR** (my own open PRs, which appear in no other open section), **Para revisar** (review candidates) and **Aprobadas** (PRs I approved, loaded month by month). It makes only `GET` requests to the GitHub REST API. Opening a PR is handed off to the default browser. The UI text, code comments and README are in Spanish; keep new user-facing strings in Spanish.
 
 No package manager and no third-party dependencies, only AppKit, SwiftUI and Security. It is a local git repository with no remote.
 

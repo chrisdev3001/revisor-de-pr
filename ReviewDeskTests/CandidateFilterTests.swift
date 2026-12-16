@@ -306,6 +306,22 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [3, 4, 2])
     }
 
+    func testMyPullRequestsAppearOnlyInTheMineTab() {
+        let all = [
+            item(number: 1, authorLogin: "myuser"),
+            item(number: 2, hasMyActivity: true, hasMyComments: true, authorLogin: "MyUser"),
+            item(number: 3, draft: true, authorLogin: "myuser"),
+            item(number: 4, state: "closed", authorLogin: "myuser"),
+            item(number: 5, hasMyComments: true),
+            item(number: 6)
+        ]
+        let filter = CandidateFilter(draftFilter: .all)
+
+        XCTAssertEqual(Set(filter.applyToMine(to: all).map(\.id)), [1, 2, 3])
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [5])
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [6])
+    }
+
     func testFindingsSummarizeCountsResolvedAndRepliedTeammateThreadsAndExcludesAuthorAndBots() {
         let threads = [
             // Resuelto sin respuesta -> corregido

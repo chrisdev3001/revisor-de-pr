@@ -107,8 +107,10 @@ struct ReviewDeskView: View {
             ApprovedList()
         } else {
             let isCandidates = selection == .candidates
-            let filterBinding = isCandidates ? $model.candidateFilter : $model.commentedFilter
-            let currentFilter = isCandidates ? model.candidateFilter : model.commentedFilter
+            let isMine = selection == .mine
+            let filterBinding = isCandidates ? $model.candidateFilter
+                : isMine ? $model.mineFilter : $model.commentedFilter
+            let currentFilter = filterBinding.wrappedValue
             let defaultDraft: DraftFilter = isCandidates ? .readyOnly : .all
             let defaultSort: CandidateSortOrder = isCandidates ? .createdOldestFirst : .createdNewestFirst
             let hasActiveFilters = currentFilter.hasActiveFilters(
@@ -124,9 +126,10 @@ struct ReviewDeskView: View {
                     resultCount: items.count,
                     defaultDraft: defaultDraft,
                     defaultSort: defaultSort,
-                    lostApprovalCount: isCandidates
-                        ? nil
-                        : currentFilter.lostApprovalCount(in: model.pullRequests)
+                    lostApprovalCount: selection == .commented
+                        ? currentFilter.lostApprovalCount(in: model.pullRequests)
+                        : nil,
+                    showsAuthorFilter: !isMine
                 )
                 Divider()
                 if items.isEmpty {
@@ -153,10 +156,10 @@ struct ReviewDeskView: View {
                         )
                     }
                 } else {
-                    let showStatusColumns = selection == .commented
+                    let showStatusColumns = !isCandidates
                     let showsUpdated = currentFilter.sortOrder.usesUpdatedDate
                     if showStatusColumns {
-                        PullRequestTableHeader()
+                        PullRequestTableHeader(showsActionColumn: !isMine)
                         Divider()
                     }
                     if selection == .commented && currentFilter.prioritizeLostApproval {
@@ -214,7 +217,8 @@ struct ReviewDeskView: View {
                                 showStatusColumns: showStatusColumns,
                                 showsUpdatedDate: showsUpdated,
                                 // En «Comentadas» solo con todos los minors corregidos.
-                                showsApproveButton: isCandidates || item.findings?.isAllResolved == true,
+                                // Una PR propia no se puede aprobar.
+                                showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
                                 highlightsVisited: isCandidates
                             )
                         }
@@ -248,6 +252,7 @@ private struct RefreshingOverlay: View {
 
 enum ReviewSection: String, CaseIterable, Identifiable {
     case commented
+    case mine
     case candidates
     case approved
 
@@ -255,6 +260,7 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .commented: "Comentadas"
+        case .mine: "Mis PR"
         case .candidates: "Para revisar"
         case .approved: "Aprobadas (Merged)"
         }
@@ -262,6 +268,7 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .commented: "text.bubble"
+        case .mine: "person"
         case .candidates: "tray"
         case .approved: "checkmark.seal"
         }
@@ -407,6 +414,8 @@ private struct PullRequestFilterBar: View {
     var lostApprovalCount: Int?
     /// «Aprobadas» lo oculta: una PR mergeada nunca está en draft.
     var showsDraftFilter = true
+    /// «Mis PR» lo oculta: todas son del mismo autor.
+    var showsAuthorFilter = true
     var sortOrders = CandidateSortOrder.openOptions
 
     private var authorLabel: String {
@@ -461,6 +470,7 @@ private struct PullRequestFilterBar: View {
                     .help("Filtrar por PR abiertas listas para revisar o en borrador (Draft)")
                 }
 
+                if showsAuthorFilter {
                 Menu {
                     Button {
                         filter.author = nil
@@ -495,6 +505,7 @@ private struct PullRequestFilterBar: View {
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .help("Filtrar por autor de la PR")
+                }
 
                 Menu {
                     Button {
@@ -1160,6 +1171,7 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var notice: String?
     @Published var candidateFilter = CandidateFilter()
     @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+    @Published var mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
     @Published var approvedFilter = CandidateFilter.approvedDefault
     /// URL de las PR que ya he abierto desde la app, como los enlaces visitados.
     @Published private(set) var visitedPullRequests = Set(
@@ -1298,6 +1310,8 @@ final class ReviewDeskModel: ObservableObject {
         switch section {
         case .commented:
             commentedFilter.applyToCommented(to: pullRequests)
+        case .mine:
+            mineFilter.applyToMine(to: pullRequests)
         case .candidates:
             candidateFilter.apply(to: pullRequests)
         case .approved:
@@ -1312,6 +1326,9 @@ final class ReviewDeskModel: ObservableObject {
         case .commented:
             base = pullRequests.filter(\.belongsInCommented)
             selected = commentedFilter.author
+        case .mine:
+            base = pullRequests.filter(\.belongsInMine)
+            selected = mineFilter.author
         case .candidates:
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.author
@@ -1334,6 +1351,9 @@ final class ReviewDeskModel: ObservableObject {
         case .commented:
             base = pullRequests.filter(\.belongsInCommented)
             selected = commentedFilter.milestone
+        case .mine:
+            base = pullRequests.filter(\.belongsInMine)
+            selected = mineFilter.milestone
         case .candidates:
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.milestone
@@ -1444,6 +1464,7 @@ final class ReviewDeskModel: ObservableObject {
             lastUpdated = nil
             candidateFilter = CandidateFilter()
             commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+            mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
             approvedFilter = .approvedDefault
             resetApprovals()
         }
@@ -1481,6 +1502,7 @@ final class ReviewDeskModel: ObservableObject {
     private func reconcileCandidateFilter() {
         reconcile(&candidateFilter, against: pullRequests.filter(\.isUnreviewedOpenPullRequest))
         reconcile(&commentedFilter, against: pullRequests.filter(\.belongsInCommented))
+        reconcile(&mineFilter, against: pullRequests.filter(\.belongsInMine))
     }
 
     private func reconcile(_ filter: inout CandidateFilter, against items: [PullRequestItem]) {
@@ -1822,6 +1844,17 @@ struct CandidateFilter: Equatable {
         return sort(filtered, prioritizeLostApproval: prioritizeLostApproval)
     }
 
+    func applyToMine(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            item.belongsInMine
+                && matchesDraft(item.pullRequest)
+                && matchesAuthor(item.pullRequest)
+                && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: false)
+    }
+
     private func sort(_ items: [PullRequestItem], prioritizeLostApproval: Bool) -> [PullRequestItem] {
         items.sorted { lhs, rhs in
             if prioritizeLostApproval && lhs.hasLostMyApproval != rhs.hasLostMyApproval {
@@ -1955,11 +1988,16 @@ struct PullRequestItem: Identifiable {
     var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
     var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }
     var belongsInCommented: Bool {
-        pullRequest.state == "open" && (hasMyActivity || hasMyComments || myApprovalStatus != .none)
+        pullRequest.state == "open" && !isMine
+            && (hasMyActivity || hasMyComments || myApprovalStatus != .none)
     }
+    var isMine: Bool {
+        pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) == .orderedSame
+    }
+    var belongsInMine: Bool { pullRequest.state == "open" && isMine }
     var isOtherAuthorsOpenPullRequest: Bool {
         pullRequest.state == "open"
-            && pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) != .orderedSame
+            && !isMine
             && !rules.ignoredAuthors.contains(pullRequest.user.login.lowercased())
     }
     var isUnreviewedOpenPullRequest: Bool {
