@@ -170,7 +170,7 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: true
+                                            showsApproveButton: item.findings?.isAllResolved == true
                                         )
                                     }
                                 } header: {
@@ -189,7 +189,7 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: true
+                                            showsApproveButton: item.findings?.isAllResolved == true
                                         )
                                     }
                                 } header: {
@@ -215,7 +215,8 @@ struct ReviewDeskView: View {
                                 item: item,
                                 showStatusColumns: showStatusColumns,
                                 showsUpdatedDate: showsUpdated,
-                                showsApproveButton: true,
+                                // En «Comentadas» solo con todos los minors corregidos.
+                                showsApproveButton: isCandidates || item.findings?.isAllResolved == true,
                                 highlightsVisited: isCandidates
                             )
                         }
