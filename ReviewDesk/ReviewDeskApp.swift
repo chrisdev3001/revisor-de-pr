@@ -416,6 +416,27 @@ private struct PullRequestFilterBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Título contiene…", text: $filter.titlePrefix)
+                        .textFieldStyle(.plain)
+                        .frame(width: 140)
+                    if !filter.titlePrefix.isEmpty {
+                        Button {
+                            filter.titlePrefix = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.quaternary.opacity(0.5), in: Capsule())
+                .help("Mostrar solo PR cuyo título contenga este texto en cualquier parte (p. ej. «[PROJ-»); no distingue mayúsculas")
+
                 if showsDraftFilter {
                     Picker("Estado", selection: $filter.draftFilter) {
                         ForEach(DraftFilter.allCases) { option in
@@ -1606,6 +1627,14 @@ struct CandidateFilter: Equatable {
     var draftFilter: DraftFilter = .readyOnly
     var sortOrder: CandidateSortOrder = .createdOldestFirst
     var prioritizeLostApproval = false
+    /// Texto que debe contener el título, en cualquier parte (como LIKE %texto%); vacío = todas.
+    var titlePrefix = ""
+
+    func matchesTitle(_ pullRequest: PullRequest) -> Bool {
+        let prefix = titlePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prefix.isEmpty else { return true }
+        return pullRequest.title.range(of: prefix, options: .caseInsensitive) != nil
+    }
 
     func hasActiveFilters(
         defaultDraft: DraftFilter = .readyOnly,
@@ -1613,6 +1642,7 @@ struct CandidateFilter: Equatable {
     ) -> Bool {
         author != nil
             || milestone != .all
+            || !titlePrefix.isEmpty
             || draftFilter != defaultDraft
             || sortOrder != defaultSort
             || prioritizeLostApproval
@@ -1643,11 +1673,12 @@ struct CandidateFilter: Equatable {
     }
 
     /// Hay un filtro que puede dejar fuera PR de «Aprobadas» (el orden no cuenta).
-    var narrowsApproved: Bool { author != nil || milestone != .all }
+    var narrowsApproved: Bool { author != nil || milestone != .all || !titlePrefix.isEmpty }
 
     func applyToApproved(to items: [PullRequestItem]) -> [PullRequestItem] {
         let filtered = items.filter { item in
             matchesAuthor(item.pullRequest) && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
         }
         return sort(filtered, prioritizeLostApproval: false)
     }
@@ -1659,6 +1690,7 @@ struct CandidateFilter: Equatable {
                 && matchesDraft(item.pullRequest)
                 && matchesAuthor(item.pullRequest)
                 && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
         }.count
     }
 
@@ -1667,6 +1699,7 @@ struct CandidateFilter: Equatable {
             item.isCandidate(draftFilter: draftFilter)
                 && matchesAuthor(item.pullRequest)
                 && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
         }
         return sort(filtered, prioritizeLostApproval: false)
     }
@@ -1677,6 +1710,7 @@ struct CandidateFilter: Equatable {
                 && matchesDraft(item.pullRequest)
                 && matchesAuthor(item.pullRequest)
                 && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
         }
         return sort(filtered, prioritizeLostApproval: prioritizeLostApproval)
     }

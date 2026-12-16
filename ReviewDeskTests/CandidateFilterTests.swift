@@ -370,6 +370,20 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertTrue(item(title: "WIP: draft idea").with(rules: rules).isCandidate)
     }
 
+    func testTitleFilterHidesNonFeaturePullRequests() {
+        var filter = CandidateFilter()
+        let feature = item(title: "[proj-123] Añade filtro")
+        let deploy = item(title: "DEPLOY release 1.8.9")
+        XCTAssertEqual(filter.apply(to: [feature, deploy]).count, 2)
+        XCTAssertFalse(filter.hasActiveFilters())
+
+        filter.titlePrefix = " [PROJ- "
+        XCTAssertTrue(filter.hasActiveFilters())
+        XCTAssertEqual(filter.apply(to: [feature, deploy]).map(\.pullRequest.title), ["[proj-123] Añade filtro"])
+        XCTAssertTrue(filter.matchesTitle(item(title: "Fix [PROJ-1]").pullRequest))
+        XCTAssertFalse(filter.matchesTitle(item(title: "Fix PROJ 1").pullRequest))
+    }
+
     private func item(
         number: Int = 42,
         state: String = "open",
