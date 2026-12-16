@@ -722,6 +722,11 @@ private struct PullRequestRow: View {
                         if let milestone = item.pullRequest.milestone?.title {
                             Label(milestone, systemImage: "flag")
                         }
+                        if item.hasConflicts {
+                            Label("Conflictos", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .help("Tiene conflictos con la rama base: no se puede aprobar hasta resolverlos")
+                        }
                         if let status = item.pullRequest.ciStatus {
                             Label(status.label, systemImage: status.symbol)
                                 .foregroundStyle(status.color)
@@ -832,8 +837,11 @@ private struct PullRequestRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(item.hasConflicts)
                 .frame(width: 88, alignment: .center)
-                .help("Abrir «Submit review» de esta PR en GitHub")
+                .help(item.hasConflicts
+                    ? "No se puede aprobar: la PR tiene conflictos con la rama base"
+                    : "Abrir «Submit review» de esta PR en GitHub")
             }
         }
         .padding(.vertical, 4)
@@ -1869,6 +1877,8 @@ struct PullRequestItem: Identifiable {
     }
     var date: Date { approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
+    var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
     var belongsInCommented: Bool {
         pullRequest.state == "open" && (hasMyActivity || hasMyComments || myApprovalStatus != .none)
     }
@@ -1920,7 +1930,7 @@ struct PullRequestItem: Identifiable {
         }
         guard isUnreviewedOpenPullRequest,
               matchesDraft,
-              pullRequest.mergeableState != "dirty",
+              !hasConflicts,
               pullRequest.ciStatus != .failure,
               pullRequest.ciStatus != .error,
               !hasCurrentHeadReviewByMe,
