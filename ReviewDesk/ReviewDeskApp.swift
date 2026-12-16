@@ -274,7 +274,7 @@ private struct ApprovedList: View {
                 sortOrders: CandidateSortOrder.approvedOptions
             )
             Divider()
-            PullRequestTableHeader(showsActionColumn: false)
+            PullRequestTableHeader(showsActionColumn: false, showsConflictsColumn: false)
             Divider()
             monthList
         }
@@ -295,6 +295,7 @@ private struct ApprovedList: View {
                             PullRequestRow(
                                 item: item,
                                 showStatusColumns: true,
+                                showsConflictsColumn: false,
                                 showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
                                 showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
                             )
@@ -626,6 +627,7 @@ enum PullRequestReviewURL {
 
 private struct PullRequestTableHeader: View {
     var showsActionColumn = true
+    var showsConflictsColumn = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -635,6 +637,10 @@ private struct PullRequestTableHeader: View {
                 .frame(width: 176, alignment: .leading)
             Text("Mis comentarios")
                 .frame(width: 210, alignment: .leading)
+            if showsConflictsColumn {
+                Text("Conflictos")
+                    .frame(width: 108, alignment: .leading)
+            }
             Text("Approve")
                 .frame(width: 60, alignment: .center)
             if showsActionColumn {
@@ -654,6 +660,8 @@ private struct PullRequestRow: View {
     @EnvironmentObject private var model: ReviewDeskModel
     let item: PullRequestItem
     var showStatusColumns: Bool = false
+    /// Solo se pinta junto con las columnas de estado; «Aprobadas» la oculta.
+    var showsConflictsColumn: Bool = true
     var showsUpdatedDate: Bool = false
     /// En «Aprobadas», la fecha de aprobación mientras se ordene por ella.
     var showsApprovalDate: Bool = false
@@ -723,7 +731,8 @@ private struct PullRequestRow: View {
                         if let milestone = item.pullRequest.milestone?.title {
                             Label(milestone, systemImage: "flag")
                         }
-                        if item.hasConflicts {
+                        // Con la columna «Conflictos» visible, el aviso sobraría aquí.
+                        if item.hasConflicts && !(showStatusColumns && showsConflictsColumn) {
                             Label("Conflictos", systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .help("Tiene conflictos con la rama base: no se puede aprobar hasta resolverlos")
@@ -801,6 +810,16 @@ private struct PullRequestRow: View {
                 }
                 .frame(width: 210, alignment: .leading)
                 .help(myCommentsHelpText)
+
+                if showsConflictsColumn {
+                    let status = item.conflictStatus
+                    Label(status.label, systemImage: status.symbol)
+                        .font(.caption)
+                        .foregroundStyle(status.color)
+                        .lineLimit(1)
+                        .frame(width: 108, alignment: .leading)
+                        .help(status.help)
+                }
 
                 Color.clear
                     .frame(width: 60, height: 24)
@@ -1576,6 +1595,50 @@ enum MyApprovalStatus: Equatable {
     case lost
 }
 
+enum ConflictStatus: Equatable {
+    case conflicts, clean, unconfirmed
+
+    init(mergeableState: String?) {
+        switch mergeableState {
+        case "dirty": self = .conflicts
+        case "clean", "behind", "unstable": self = .clean
+        default: self = .unconfirmed
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .conflicts: "Conflictos"
+        case .clean: "No"
+        case .unconfirmed: "Sin confirmar"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .conflicts: "exclamationmark.triangle.fill"
+        case .clean: "checkmark.circle"
+        case .unconfirmed: "questionmark.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .conflicts: .orange
+        case .clean: .green
+        case .unconfirmed: .secondary
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .conflicts: "Tiene conflictos con la rama base"
+        case .clean: "Sin conflictos con la rama base"
+        case .unconfirmed: "GitHub no ha confirmado si tiene conflictos"
+        }
+    }
+}
+
 enum DraftFilter: String, CaseIterable, Identifiable {
     case readyOnly
     case draftOnly
@@ -1880,6 +1943,7 @@ struct PullRequestItem: Identifiable {
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
     /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
     var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
+    var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }
     var belongsInCommented: Bool {
         pullRequest.state == "open" && (hasMyActivity || hasMyComments || myApprovalStatus != .none)
     }

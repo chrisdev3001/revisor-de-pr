@@ -2,6 +2,16 @@ import XCTest
 @testable import ReviewDesk
 
 final class CandidateFilterTests: XCTestCase {
+    func testConflictStatusNeverTreatsAnUnknownStateAsClean() {
+        XCTAssertEqual(ConflictStatus(mergeableState: "dirty"), .conflicts)
+        for state in ["clean", "behind", "unstable"] {
+            XCTAssertEqual(ConflictStatus(mergeableState: state), .clean)
+        }
+        for state in [nil, "unknown", "blocked", "draft"] {
+            XCTAssertEqual(ConflictStatus(mergeableState: state), .unconfirmed)
+        }
+    }
+
     func testTokenInputAcceptsClassicAndFineGrainedFormatsAndRejectsWhitespace() throws {
         let classic = "ghp_" + "example"
         let fineGrained = "github_pat_" + "example"
