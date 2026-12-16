@@ -202,11 +202,9 @@ struct ReviewDeskView: View {
                                 }
                             }
                         }
-                        .overlay(alignment: .top) {
+                        .overlay {
                             if model.isLoading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .padding(8)
+                                RefreshingOverlay()
                             }
                         }
                     } else {
@@ -220,17 +218,31 @@ struct ReviewDeskView: View {
                                 highlightsVisited: isCandidates
                             )
                         }
-                        .overlay(alignment: .top) {
+                        .overlay {
                             if model.isLoading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .padding(8)
+                                RefreshingOverlay()
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// Oscurece la lista mientras se refresca, con un spinner grande en el centro.
+private struct RefreshingOverlay: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            ProgressView()
+                .controlSize(.large)
+                .scaleEffect(1.5)
+                // Sobre el fondo oscuro, el spinner va claro también en modo claro.
+                .environment(\.colorScheme, .dark)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Actualizando…")
     }
 }
 
@@ -307,11 +319,9 @@ private struct ApprovedList: View {
                 footer
             }
         }
-        .overlay(alignment: .top) {
+        .overlay {
             if model.isLoading {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(8)
+                RefreshingOverlay()
             }
         }
     }
