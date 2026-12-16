@@ -632,8 +632,8 @@ private struct PullRequestTableHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("Hallazgos")
                 .frame(width: 176, alignment: .leading)
-            Text("Comentada")
-                .frame(width: 68, alignment: .center)
+            Text("Mis comentarios")
+                .frame(width: 210, alignment: .leading)
             Text("Approve")
                 .frame(width: 60, alignment: .center)
             if showsActionColumn {
@@ -682,6 +682,13 @@ private struct PullRequestRow: View {
             return "Todos los hallazgos están resueltos o respondidos"
         }
         return "\(findings.resolved) de \(findings.total) hallazgos resueltos o respondidos"
+    }
+
+    private var myCommentsHelpText: String {
+        guard let mine = item.myComments else {
+            return "Sin comentarios tuyos en hilos de review"
+        }
+        return "\(mine.resolved) de \(mine.total) comentarios tuyos aplicados (hilo resuelto o respondido)"
     }
 
     var body: some View {
@@ -757,22 +764,37 @@ private struct PullRequestRow: View {
                 .frame(width: 176, alignment: .leading)
                 .help(findingsHelpText)
 
-                Color.clear
-                    .frame(width: 68, height: 24)
-                    .overlay {
-                        if item.hasMyComments {
-                            Button {
-                                NSWorkspace.shared.open(item.latestMyCommentUrl ?? item.pullRequest.htmlUrl)
-                            } label: {
-                                Image(systemName: "bubble.left.fill")
-                                    .foregroundStyle(.blue)
-                                    .padding(4)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Abrir tu último comentario en GitHub")
+                HStack(spacing: 5) {
+                    if let mine = item.myComments {
+                        Text(mine.commentsSummaryText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(mine.isAllResolved ? .primary : .secondary)
+                            .lineLimit(1)
+                        if mine.isAllResolved {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
                         }
+                    } else if !item.hasMyComments {
+                        Text("—")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
+                    if item.hasMyComments {
+                        Button {
+                            NSWorkspace.shared.open(item.latestMyCommentUrl ?? item.pullRequest.htmlUrl)
+                        } label: {
+                            Image(systemName: "bubble.left.fill")
+                                .foregroundStyle(.blue)
+                                .padding(4)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Abrir tu último comentario en GitHub")
+                    }
+                }
+                .frame(width: 210, alignment: .leading)
+                .help(myCommentsHelpText)
 
                 Color.clear
                     .frame(width: 60, height: 24)
@@ -1757,6 +1779,25 @@ struct PullRequestFindings: Equatable {
         return "\(total) \(minorLabel) / \(resolved) \(resolvedLabel)"
     }
 
+    /// Resumen de «mis comentarios»: «2 comentarios / 2 aplicados».
+    var commentsSummaryText: String {
+        let commentLabel = total == 1 ? "comentario" : "comentarios"
+        let appliedLabel = resolved == 1 ? "aplicado" : "aplicados"
+        return "\(total) \(commentLabel) / \(resolved) \(appliedLabel)"
+    }
+
+    /// Mis hilos de review: aplicado = resuelto o respondido, igual que los hallazgos.
+    static func summarizeMine(threads: [ReviewThreadInfo], login: String) -> PullRequestFindings? {
+        let mine = threads.filter {
+            $0.rootAuthorLogin?.caseInsensitiveCompare(login) == .orderedSame
+        }
+        guard !mine.isEmpty else { return nil }
+        return PullRequestFindings(
+            total: mine.count,
+            resolved: mine.filter { $0.isResolved || $0.commentCount > 1 }.count
+        )
+    }
+
     static func summarize(
         threads: [ReviewThreadInfo],
         pullRequestAuthor: String
@@ -1778,11 +1819,16 @@ struct PullRequestFindings: Equatable {
         inlineComments: [GitHubComment],
         pullRequestAuthor: String
     ) -> PullRequestFindings? {
+        summarize(threads: threads(from: inlineComments), pullRequestAuthor: pullRequestAuthor)
+    }
+
+    /// Hilos aproximados desde los comentarios en línea (sin saber si están resueltos).
+    static func threads(from inlineComments: [GitHubComment]) -> [ReviewThreadInfo] {
         let repliesByRootId = Dictionary(grouping: inlineComments.compactMap { comment -> Int? in
             comment.inReplyToId
         }) { $0 }
         let roots = inlineComments.filter { $0.inReplyToId == nil }
-        let threads = roots.map { root in
+        return roots.map { root in
             let replyCount = root.id.flatMap { repliesByRootId[$0]?.count } ?? 0
             return ReviewThreadInfo(
                 rootAuthorLogin: root.user?.login,
@@ -1791,7 +1837,6 @@ struct PullRequestFindings: Equatable {
                 commentCount: 1 + replyCount
             )
         }
-        return summarize(threads: threads, pullRequestAuthor: pullRequestAuthor)
     }
 }
 
@@ -1804,6 +1849,8 @@ struct PullRequestItem: Identifiable {
     let latestMyCommentUrl: URL?
     let myApprovalStatus: MyApprovalStatus
     let findings: PullRequestFindings?
+    /// Mis hilos de review (comentarios en línea míos) y cuántos están aplicados.
+    var myComments: PullRequestFindings? = nil
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -2372,12 +2419,12 @@ private struct GitHubClient: Sendable {
             currentHead: currentHead
         )
         let belongsInCommented = isOpen && (hasActivity || hasMyComments || myApprovalStatus != .none)
-        let findings = belongsInCommented
+        let (findings, myComments) = belongsInCommented
             ? try await loadFindings(
                 owner: owner, repository: repository, number: number,
-                author: pull.user.login, inlineComments: codeComments
+                author: pull.user.login, login: login, inlineComments: codeComments
             )
-            : nil
+            : (nil, nil)
         let latestMyReview = pullReviews
             .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
             .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
@@ -2408,6 +2455,7 @@ private struct GitHubClient: Sendable {
             latestMyCommentUrl: latestMyCommentUrl,
             myApprovalStatus: myApprovalStatus,
             findings: findings,
+            myComments: myComments,
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
@@ -2427,17 +2475,22 @@ private struct GitHubClient: Sendable {
         repository: String,
         number: Int,
         author: String,
+        login: String,
         inlineComments: [GitHubComment]
-    ) async throws -> PullRequestFindings? {
-        guard !inlineComments.isEmpty else { return nil }
+    ) async throws -> (findings: PullRequestFindings?, myComments: PullRequestFindings?) {
+        guard !inlineComments.isEmpty else { return (nil, nil) }
+        let threads: [ReviewThreadInfo]
         do {
-            let threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
-            return PullRequestFindings.summarize(threads: threads, pullRequestAuthor: author)
+            threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
         } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
             throw error
         } catch {
-            return PullRequestFindings.summarize(inlineComments: inlineComments, pullRequestAuthor: author)
+            threads = PullRequestFindings.threads(from: inlineComments)
         }
+        return (
+            PullRequestFindings.summarize(threads: threads, pullRequestAuthor: author),
+            PullRequestFindings.summarizeMine(threads: threads, login: login)
+        )
     }
 
     private func fetchReviewThreads(
@@ -2598,9 +2651,9 @@ private struct GitHubClient: Sendable {
             "/repos/\(owner)/\(repository)/pulls/\(issue.number)/comments?per_page=100"
         )
         let (conversation, codeComments) = try await (issueCommentsTask, inlineCommentsTask)
-        let findings = try await loadFindings(
+        let (findings, myComments) = try await loadFindings(
             owner: owner, repository: repository, number: issue.number,
-            author: issue.user.login, inlineComments: codeComments
+            author: issue.user.login, login: login, inlineComments: codeComments
         )
         return PullRequestItem(
             pullRequest: issue.pullRequest,
@@ -2615,6 +2668,7 @@ private struct GitHubClient: Sendable {
             ),
             myApprovalStatus: PullRequestItem.myApprovalStatus(in: reviews, by: login, currentHead: nil),
             findings: findings,
+            myComments: myComments,
             approvalDate: approvalDate,
             humanReviewCount: 0,
             hasCurrentHeadReviewByMe: false,
