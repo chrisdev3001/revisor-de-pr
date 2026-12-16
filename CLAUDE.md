@@ -51,3 +51,7 @@ All app code is in one file, `ReviewDesk/ReviewDeskApp.swift`. The tests use `@t
 
 - Keep the app read-only: never add GitHub calls other than `GET`.
 - The only entitlement is `com.apple.security.network.client`. Builds are signed ad hoc, so every rebuild makes macOS ask again for Keychain access. Distributing the app requires Developer ID signing and notarization.
+
+## Workflow
+
+- After finishing each feature or fix, make a small commit for it without waiting to be asked: one feature per commit, message in Spanish, only after the tests pass. Stage only the changes that belong to that feature and leave any other uncommitted work untouched.
