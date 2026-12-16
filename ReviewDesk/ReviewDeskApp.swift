@@ -1259,7 +1259,10 @@ final class ReviewDeskModel: ObservableObject {
             base = loadedApprovals
             selected = approvedFilter.author
         }
-        var logins = Set(base.map(\.pullRequest.user.login))
+        // El desplegable no ofrece cuentas cuyo usuario contenga "bot".
+        var logins = Set(base.map(\.pullRequest.user.login).filter {
+            $0.range(of: "bot", options: .caseInsensitive) == nil
+        })
         if let selected { logins.insert(selected) }
         return logins.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
