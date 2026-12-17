@@ -118,3 +118,5 @@ El DMG solo se firma si tienes el certificado Developer ID en el Llavero local;
 si no, queda sin firmar, pero la app de dentro va notarizada y se abre sin
 avisos. `dist/`, `build/` y las carpetas `ReviewDesk <fecha>/` están en
 `.gitignore`.
+
+<!-- PR de prueba -->
