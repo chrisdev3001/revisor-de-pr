@@ -11,6 +11,7 @@
 		A10000000000000000000014 /* CandidateFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* CandidateFilterTests.swift */; };
 		A10000000000000000000031 /* GitHubErrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* GitHubErrorTests.swift */; };
 		A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* ApprovalSearchTests.swift */; };
+		A10000000000000000000051 /* GraphQLPullRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* GraphQLPullRequestTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -30,6 +31,7 @@
 		A10000000000000000000004 /* CandidateFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateFilterTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000030 /* GitHubErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubErrorTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000040 /* ApprovalSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalSearchTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000050 /* GraphQLPullRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLPullRequestTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +66,7 @@
 				A10000000000000000000004 /* CandidateFilterTests.swift */,
 				A10000000000000000000030 /* GitHubErrorTests.swift */,
 				A10000000000000000000040 /* ApprovalSearchTests.swift */,
+				A10000000000000000000050 /* GraphQLPullRequestTests.swift */,
 			);
 			path = ReviewDeskTests;
 			sourceTree = "<group>";
@@ -194,6 +197,7 @@
 				A10000000000000000000014 /* CandidateFilterTests.swift in Sources */,
 				A10000000000000000000031 /* GitHubErrorTests.swift in Sources */,
 				A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */,
+				A10000000000000000000051 /* GraphQLPullRequestTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

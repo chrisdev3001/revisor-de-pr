@@ -1,0 +1,220 @@
+import XCTest
+@testable import ReviewDesk
+
+final class GraphQLPullRequestTests: XCTestCase {
+    func testDecodesAPageOfOpenPullRequestsIntoTheRestShapes() throws {
+        let response = try GraphQLPullRequestsResponse.decode(Data(Self.page.utf8))
+        let connection = try XCTUnwrap(response.data?.repository?.pullRequests)
+        XCTAssertEqual(connection.totalCount, 2)
+        XCTAssertTrue(connection.hasMore)
+        XCTAssertEqual(connection.pageInfo?.endCursor, "Y3Vyc29yOjI=")
+
+        let node = try XCTUnwrap(connection.items.first)
+        let pull = node.pullRequest
+        XCTAssertEqual(pull.number, 7)
+        XCTAssertEqual(pull.state, "open")
+        XCTAssertEqual(pull.user.login, "ana")
+        XCTAssertEqual(pull.head?.sha, "head2")
+        XCTAssertEqual(pull.mergeableState, "clean")
+        XCTAssertEqual(pull.ciStatus, .success)
+        XCTAssertEqual(pull.labels.map(\.name), ["backend"])
+        XCTAssertEqual(pull.milestone?.title, "v2")
+        XCTAssertEqual(pull.requestedReviewers?.map(\.login), ["yo"])
+        XCTAssertTrue(node.hasCompleteActivity)
+
+        XCTAssertEqual(node.reviewList.map(\.commitId), ["head1", "head2"])
+        XCTAssertEqual(node.reviewList.first?.user?.login, "yo")
+        XCTAssertEqual(node.issueComments.first?.user?.login, "ci-helper[bot]")
+        XCTAssertEqual(node.issueComments.first?.user?.type, "Bot")
+        XCTAssertEqual(node.inlineComments.map(\.inReplyToId), [nil, 101])
+        XCTAssertEqual(
+            node.threads,
+            [ReviewThreadInfo(rootAuthorLogin: "yo", rootAuthorIsBot: false, isResolved: true, commentCount: 2)]
+        )
+    }
+
+    func testBuildsTheOpenItemFlagsFromTheGraphQLActivity() throws {
+        let response = try GraphQLPullRequestsResponse.decode(Data(Self.page.utf8))
+        let node = try XCTUnwrap(response.data?.repository?.pullRequests.items.first)
+
+        let item = PullRequestItem.open(
+            pull: node.pullRequest, repository: "acme/project", login: "yo",
+            reviews: node.reviewList, issueComments: node.issueComments,
+            inlineComments: node.inlineComments, threads: node.threads
+        )
+
+        XCTAssertTrue(item.hasMyActivity)
+        XCTAssertTrue(item.hasMyComments)
+        XCTAssertTrue(item.belongsInCommented)
+        XCTAssertTrue(item.isReviewRequested)
+        XCTAssertTrue(item.hasOtherCurrentHeadApproval)
+        XCTAssertFalse(item.hasCurrentHeadReviewByMe)
+        XCTAssertEqual(item.humanReviewCount, 2)
+        XCTAssertEqual(item.myComments, PullRequestFindings(total: 1, resolved: 1))
+        XCTAssertEqual(item.latestMyCommentUrl?.absoluteString, "https://github.com/acme/project/pull/7#discussion_r101")
+    }
+
+    func testAPullRequestWithTruncatedActivityIsCompletedSeparately() throws {
+        let response = try GraphQLPullRequestsResponse.decode(Data(Self.page.utf8))
+        let node = try XCTUnwrap(response.data?.repository?.pullRequests.items.last)
+
+        XCTAssertFalse(node.hasCompleteActivity)
+        // Un bot sin «[bot]» en GraphQL se ignora con las reglas por defecto.
+        XCTAssertEqual(node.pullRequest.user.login, "dependabot[bot]")
+        XCTAssertTrue(node.pullRequest.draft)
+        XCTAssertEqual(node.pullRequest.mergeableState, "dirty")
+        XCTAssertNil(node.pullRequest.ciStatus)
+    }
+
+    func testStatusCheckRollupMapsToCIStatusAndNeverInventsSuccess() {
+        XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "SUCCESS"), .success)
+        XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "FAILURE"), .failure)
+        XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "ERROR"), .error)
+        XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "PENDING"), .pending)
+        XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "EXPECTED"), .pending)
+        XCTAssertNil(GraphQLPullRequest.ciStatus(rollupState: nil))
+    }
+
+    func testMergeStateMatchesTheRestValues() {
+        XCTAssertEqual(GraphQLPullRequest.mergeableState(mergeStateStatus: "BEHIND", mergeable: "MERGEABLE"), "behind")
+        XCTAssertEqual(GraphQLPullRequest.mergeableState(mergeStateStatus: "DRAFT", mergeable: "CONFLICTING"), "dirty")
+        XCTAssertEqual(GraphQLPullRequest.mergeableState(mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN"), "unknown")
+        XCTAssertNil(GraphQLPullRequest.mergeableState(mergeStateStatus: nil, mergeable: nil))
+        XCTAssertEqual(ConflictStatus(mergeableState: "unknown"), .unconfirmed)
+    }
+
+    func testGraphQLErrorsAreRateLimitedOnlyWhenTheHeadersSaySo() {
+        let limited = graphQLError(headers: ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000000"])
+        let other = graphQLError(headers: ["X-RateLimit-Remaining": "4000"])
+
+        XCTAssertTrue(limited.isRateLimit)
+        XCTAssertFalse(other.isRateLimit)
+        XCTAssertTrue(other.localizedDescription.contains("«Something went wrong»"))
+    }
+
+    private func graphQLError(headers: [String: String]) -> GitHubError {
+        let response = HTTPURLResponse(
+            url: URL(string: "https://api.github.com/graphql")!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        )!
+        return GitHubError.fromGraphQL(response, message: "Something went wrong")
+    }
+
+    private static let page = #"""
+    {
+      "data": {
+        "repository": {
+          "pullRequests": {
+            "totalCount": 2,
+            "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29yOjI=" },
+            "nodes": [
+              {
+                "number": 7,
+                "title": "Añade caché",
+                "state": "OPEN",
+                "createdAt": "2026-11-01T10:00:00Z",
+                "updatedAt": "2026-11-03T10:00:00Z",
+                "url": "https://github.com/acme/project/pull/7",
+                "isDraft": false,
+                "additions": 40,
+                "deletions": 5,
+                "changedFiles": 3,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "headRefOid": "head2",
+                "author": { "login": "ana", "__typename": "User" },
+                "labels": { "nodes": [{ "name": "backend" }] },
+                "milestone": { "title": "v2" },
+                "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "yo" } }, { "requestedReviewer": {} }] },
+                "reviews": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "author": { "login": "yo", "__typename": "User" },
+                      "state": "COMMENTED",
+                      "submittedAt": "2026-11-02T10:00:00Z",
+                      "body": "",
+                      "url": "https://github.com/acme/project/pull/7#pullrequestreview-1",
+                      "commit": { "oid": "head1" }
+                    },
+                    {
+                      "author": { "login": "luis", "__typename": "User" },
+                      "state": "APPROVED",
+                      "submittedAt": "2026-11-03T10:00:00Z",
+                      "body": "",
+                      "url": "https://github.com/acme/project/pull/7#pullrequestreview-2",
+                      "commit": { "oid": "head2" }
+                    }
+                  ]
+                },
+                "comments": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "author": { "login": "ci-helper", "__typename": "Bot" },
+                      "url": "https://github.com/acme/project/pull/7#issuecomment-9",
+                      "createdAt": "2026-11-01T11:00:00Z"
+                    }
+                  ]
+                },
+                "reviewThreads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [
+                    {
+                      "isResolved": true,
+                      "comments": {
+                        "totalCount": 2,
+                        "nodes": [
+                          {
+                            "databaseId": 101,
+                            "url": "https://github.com/acme/project/pull/7#discussion_r101",
+                            "createdAt": "2026-11-02T10:30:00Z",
+                            "author": { "login": "yo", "__typename": "User" },
+                            "replyTo": null
+                          },
+                          {
+                            "databaseId": 102,
+                            "url": "https://github.com/acme/project/pull/7#discussion_r102",
+                            "createdAt": "2026-11-02T12:00:00Z",
+                            "author": { "login": "ana", "__typename": "User" },
+                            "replyTo": { "databaseId": 101 }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] }
+              },
+              {
+                "number": 8,
+                "title": "Bump lodash",
+                "state": "OPEN",
+                "createdAt": "2026-11-05T10:00:00Z",
+                "updatedAt": null,
+                "url": "https://github.com/acme/project/pull/8",
+                "isDraft": true,
+                "additions": 1,
+                "deletions": 1,
+                "changedFiles": 1,
+                "mergeable": "CONFLICTING",
+                "mergeStateStatus": "DRAFT",
+                "headRefOid": "abc",
+                "author": { "login": "dependabot", "__typename": "Bot" },
+                "labels": { "nodes": [] },
+                "milestone": null,
+                "reviewRequests": { "nodes": [] },
+                "reviews": { "pageInfo": { "hasNextPage": true, "endCursor": "x" }, "nodes": [] },
+                "comments": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "commits": { "nodes": [{ "commit": { "statusCheckRollup": null } }] }
+              }
+            ]
+          }
+        }
+      }
+    }
+    """#
+}

@@ -2343,9 +2343,293 @@ enum ApprovalSearch {
     }
 }
 
-private struct GitHubStatus: Decodable {
-    let state: CIStatus
-    let totalCount: Int
+/// Error de una respuesta GraphQL.
+struct GraphQLErrorMessage: Decodable {
+    let message: String
+    let type: String?
+}
+
+struct GraphQLPageInfo: Decodable {
+    let hasNextPage: Bool
+    let endCursor: String?
+}
+
+/// Conexión GraphQL: los campos que la consulta no pide quedan en nil.
+struct GraphQLConnection<Node: Decodable>: Decodable {
+    let totalCount: Int?
+    let pageInfo: GraphQLPageInfo?
+    let nodes: [Node?]?
+
+    var items: [Node] { (nodes ?? []).compactMap { $0 } }
+    var hasMore: Bool { pageInfo?.hasNextPage ?? false }
+}
+
+/// Autor GraphQL. Los bots llegan sin el sufijo «[bot]» que usa REST; se
+/// añade para que las reglas (p. ej. `dependabot[bot]`) sigan funcionando.
+struct GraphQLActor: Decodable {
+    let login: String
+    let typename: String?
+
+    enum CodingKeys: String, CodingKey {
+        case login
+        case typename = "__typename"
+    }
+
+    var user: GitHubUser {
+        let isBot = typename == "Bot"
+        let restLogin = isBot && !login.lowercased().hasSuffix("[bot]") ? login + "[bot]" : login
+        return GitHubUser(login: restLogin, type: typename)
+    }
+}
+
+/// Una PR abierta tal como la devuelve `GitHubClient.openPullRequestsQuery`.
+struct GraphQLPullRequest: Decodable {
+    struct Name: Decodable { let name: String }
+    struct RequestedReviewer: Decodable { let login: String? }
+    struct ReviewRequest: Decodable { let requestedReviewer: RequestedReviewer? }
+    struct CommitRef: Decodable { let oid: String }
+    struct Review: Decodable {
+        let author: GraphQLActor?
+        let state: String
+        let submittedAt: Date?
+        let body: String?
+        let url: URL?
+        let commit: CommitRef?
+    }
+    struct DatabaseId: Decodable { let databaseId: Int? }
+    struct Comment: Decodable {
+        let databaseId: Int?
+        let author: GraphQLActor?
+        let url: URL?
+        let createdAt: Date?
+        let replyTo: DatabaseId?
+    }
+    struct Thread: Decodable {
+        let isResolved: Bool
+        let comments: GraphQLConnection<Comment>?
+    }
+    struct Rollup: Decodable { let state: String }
+    struct Commit: Decodable { let statusCheckRollup: Rollup? }
+    struct CommitNode: Decodable { let commit: Commit? }
+
+    let number: Int
+    let title: String
+    let state: String
+    let createdAt: Date
+    let updatedAt: Date?
+    let url: URL
+    let isDraft: Bool
+    let additions: Int?
+    let deletions: Int?
+    let changedFiles: Int?
+    let mergeable: String?
+    let mergeStateStatus: String?
+    let headRefOid: String?
+    let author: GraphQLActor?
+    let labels: GraphQLConnection<Name>?
+    let milestone: GitHubMilestone?
+    let reviewRequests: GraphQLConnection<ReviewRequest>?
+    let reviews: GraphQLConnection<Review>?
+    let comments: GraphQLConnection<Comment>?
+    let reviewThreads: GraphQLConnection<Thread>?
+    let commits: GraphQLConnection<CommitNode>?
+
+    /// `statusCheckRollup` junta commit statuses y check runs.
+    static func ciStatus(rollupState: String?) -> CIStatus? {
+        switch rollupState {
+        case "SUCCESS": .success
+        case "FAILURE": .failure
+        case "ERROR": .error
+        case "PENDING", "EXPECTED": .pending
+        default: nil
+        }
+    }
+
+    /// Equivalente al `mergeable_state` de REST («dirty», «clean», «behind»…).
+    static func mergeableState(mergeStateStatus: String?, mergeable: String?) -> String? {
+        if mergeable == "CONFLICTING" { return "dirty" }
+        return mergeStateStatus?.lowercased()
+    }
+
+    var rollupState: String? {
+        commits?.items.last?.commit?.statusCheckRollup?.state
+    }
+
+    var pullRequest: PullRequest {
+        PullRequest(
+            number: number,
+            title: title,
+            state: state.lowercased(),
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            user: author?.user ?? GitHubUser(login: "ghost", type: nil),
+            htmlUrl: url,
+            draft: isDraft,
+            additions: additions,
+            deletions: deletions,
+            changedFiles: changedFiles,
+            mergeableState: Self.mergeableState(mergeStateStatus: mergeStateStatus, mergeable: mergeable),
+            head: headRefOid.map(PullHead.init(sha:)),
+            labels: labels?.items.map { GitHubLabel(name: $0.name) } ?? [],
+            milestone: milestone,
+            requestedReviewers: reviewRequests?.items.compactMap { request in
+                request.requestedReviewer?.login.map { GitHubUser(login: $0, type: "User") }
+            },
+            ciStatus: Self.ciStatus(rollupState: rollupState)
+        )
+    }
+
+    var reviewList: [GitHubReview] {
+        (reviews?.items ?? []).map { review in
+            GitHubReview(
+                user: review.author?.user,
+                state: review.state,
+                submittedAt: review.submittedAt,
+                commitId: review.commit?.oid,
+                body: review.body,
+                htmlUrl: review.url
+            )
+        }
+    }
+
+    var issueComments: [GitHubComment] {
+        (comments?.items ?? []).map { comment in
+            GitHubComment(user: comment.author?.user, htmlUrl: comment.url, createdAt: comment.createdAt)
+        }
+    }
+
+    /// Comentarios en línea, sacados de los hilos de review.
+    var inlineComments: [GitHubComment] {
+        (reviewThreads?.items ?? []).flatMap { thread in
+            (thread.comments?.items ?? []).map { comment in
+                GitHubComment(
+                    id: comment.databaseId,
+                    inReplyToId: comment.replyTo?.databaseId,
+                    user: comment.author?.user,
+                    htmlUrl: comment.url,
+                    createdAt: comment.createdAt
+                )
+            }
+        }
+    }
+
+    var threads: [ReviewThreadInfo] {
+        (reviewThreads?.items ?? []).map { thread in
+            let root = thread.comments?.items.first?.author
+            return ReviewThreadInfo(
+                rootAuthorLogin: root?.user.login,
+                rootAuthorIsBot: root?.typename == "Bot",
+                isResolved: thread.isResolved,
+                commentCount: thread.comments?.totalCount ?? thread.comments?.items.count ?? 0
+            )
+        }
+    }
+
+    /// Falso si alguna lista quedó cortada (o no llegó): esas PR se completan por REST.
+    var hasCompleteActivity: Bool {
+        guard let reviews, let comments, let reviewThreads,
+              !reviews.hasMore, !comments.hasMore, !reviewThreads.hasMore else { return false }
+        return reviewThreads.items.allSatisfy { thread in
+            guard let threadComments = thread.comments else { return false }
+            return threadComments.items.count >= (threadComments.totalCount ?? 0)
+        }
+    }
+}
+
+/// Respuesta de una página de PR abiertas.
+struct GraphQLPullRequestsResponse: Decodable {
+    struct DataPayload: Decodable {
+        struct Repository: Decodable {
+            let pullRequests: GraphQLConnection<GraphQLPullRequest>
+        }
+        let repository: Repository?
+    }
+    let data: DataPayload?
+    let errors: [GraphQLErrorMessage]?
+
+    static func decode(_ data: Data) throws -> GraphQLPullRequestsResponse {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Self.self, from: data)
+    }
+}
+
+extension PullRequestItem {
+    /// Calcula los indicadores de una PR abierta a partir de su actividad.
+    /// `threads` se usa solo si la PR va en Comentadas.
+    static func open(
+        pull: PullRequest,
+        repository: String,
+        login: String,
+        reviews pullReviews: [GitHubReview],
+        issueComments conversation: [GitHubComment],
+        inlineComments codeComments: [GitHubComment],
+        threads: [ReviewThreadInfo]
+    ) -> PullRequestItem {
+        let isMe = { (user: GitHubUser?) in user?.login.caseInsensitiveCompare(login) == .orderedSame }
+        let hasActivity = pullReviews.contains { isMe($0.user) }
+            || conversation.contains { isMe($0.user) }
+            || codeComments.contains { isMe($0.user) }
+        let hasMyComments = hasComments(
+            by: login, reviews: pullReviews, issueComments: conversation, inlineComments: codeComments
+        )
+        let latestMyCommentUrl = latestCommentURL(
+            by: login, reviews: pullReviews, issueComments: conversation, inlineComments: codeComments
+        )
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
+        let approvalDate = latestRecentApproval(in: pullReviews, by: login, since: cutoff)
+        let humans = pullReviews.filter {
+            guard let user = $0.user,
+                  user.login.caseInsensitiveCompare(pull.user.login) != .orderedSame else { return false }
+            return user.type != "Bot" && !user.login.hasSuffix("[bot]")
+        }
+        let currentHead = pull.head?.sha
+        let approvalStatus = myApprovalStatus(in: pullReviews, by: login, currentHead: currentHead)
+        let belongsInCommented = hasActivity || hasMyComments || approvalStatus != .none
+        let findings = belongsInCommented
+            ? PullRequestFindings.summarize(threads: threads, pullRequestAuthor: pull.user.login)
+            : nil
+        let myComments = belongsInCommented
+            ? PullRequestFindings.summarizeMine(threads: threads, login: login)
+            : nil
+        let latestMyReview = pullReviews
+            .filter { isMe($0.user) && $0.submittedAt != nil }
+            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        let latestHumanReview = humans
+            .filter { $0.submittedAt != nil }
+            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        let latestMyReviewIsCurrent = latestMyReview?.commitId != nil
+            && latestMyReview?.commitId == currentHead
+        let hasCurrentHeadReviewByMe = latestMyReviewIsCurrent
+            && ["APPROVED", "COMMENTED"].contains(latestMyReview?.state ?? "")
+        let changesRequestedOnCurrentHead = currentHead != nil && humans.contains {
+            $0.state == "CHANGES_REQUESTED" && $0.commitId == currentHead
+        }
+        let hasFixesAfterReview = currentHead != nil
+            && latestHumanReview?.commitId != nil
+            && latestHumanReview?.commitId != currentHead
+        let hasOtherCurrentHeadApproval = humans.contains {
+            $0.state == "APPROVED" && $0.commitId != nil && $0.commitId == currentHead && !isMe($0.user)
+        }
+        return PullRequestItem(
+            pullRequest: pull,
+            repository: repository,
+            currentUserLogin: login,
+            hasMyActivity: hasActivity,
+            hasMyComments: hasMyComments,
+            latestMyCommentUrl: latestMyCommentUrl,
+            myApprovalStatus: approvalStatus,
+            findings: findings,
+            myComments: myComments,
+            approvalDate: approvalDate,
+            humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
+            hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
+            changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
+            hasFixesAfterReview: hasFixesAfterReview,
+            hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
+            isReviewRequested: pull.requestedReviewers?.contains { isMe($0) } ?? false
+        )
+    }
 }
 
 private struct GraphQLReviewThreadsResponse: Decodable {
@@ -2386,17 +2670,16 @@ private struct GraphQLReviewThreadsResponse: Decodable {
         }
         let repository: Repository?
     }
-    struct GraphQLError: Decodable {
-        let message: String
-    }
     let data: DataPayload?
-    let errors: [GraphQLError]?
+    let errors: [GraphQLErrorMessage]?
 }
 
 private struct GitHubClient: Sendable {
     let token: String
     let baseURL: URL
     private static let maxConcurrentPulls = 6
+    /// PR por consulta GraphQL: más grande arriesga que GitHub corte la consulta por tiempo.
+    static let pullRequestsPageSize = 25
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         let decoder = JSONDecoder()
@@ -2415,184 +2698,183 @@ private struct GitHubClient: Sendable {
         onProgress: @MainActor (Int, Int) -> Void = { _, _ in }
     ) async throws -> (login: String, items: [PullRequestItem]) {
         let login = try await currentUser().login
-        let openPulls: [PullRequest]
-        do {
-            openPulls = try await getAllPages("/repos/\(owner)/\(repository)/pulls?state=open&per_page=100")
-        } catch GitHubError.notFound(let details) {
-            throw GitHubError.repositoryNotFound("\(owner)/\(repository)", details)
-        }
+        let fullName = "\(owner)/\(repository)"
         // Solo PR abiertas: las aprobadas (también cerradas) se cargan aparte, mes a mes.
-        let pulls = openPulls.sorted { $0.createdAt < $1.createdAt }
-        await onProgress(0, pulls.count)
-        guard !pulls.isEmpty else { return (login, []) }
-
-        let items = try await withThrowingTaskGroup(of: PullRequestItem.self, returning: [PullRequestItem].self) { group in
-            var nextIndex = 0
-            let initialBatch = min(Self.maxConcurrentPulls, pulls.count)
-            while nextIndex < initialBatch {
-                let pull = pulls[nextIndex]
-                nextIndex += 1
-                group.addTask {
-                    try await loadPullRequest(pull, owner: owner, repository: repository, login: login)
+        var items: [PullRequestItem] = []
+        var incomplete: [PullRequest] = []
+        var cursor: String? = nil
+        repeat {
+            let page = try await fetchOpenPullRequests(owner: owner, repository: repository, cursor: cursor)
+            for node in page.connection.items {
+                var pull = node.pullRequest
+                if pull.ciStatus == nil, let partialError = page.partialError {
+                    pull.ciError = partialError
+                }
+                if node.hasCompleteActivity {
+                    items.append(PullRequestItem.open(
+                        pull: pull, repository: fullName, login: login,
+                        reviews: node.reviewList, issueComments: node.issueComments,
+                        inlineComments: node.inlineComments, threads: node.threads
+                    ))
+                } else {
+                    incomplete.append(pull)
                 }
             }
+            let total = max(page.connection.totalCount ?? 0, items.count + incomplete.count)
+            await onProgress(items.count, total)
+            cursor = page.connection.hasMore ? page.connection.pageInfo?.endCursor : nil
+        } while cursor != nil
 
-            var loaded: [PullRequestItem] = []
-            loaded.reserveCapacity(pulls.count)
-            while let item = try await group.next() {
-                loaded.append(item)
-                await onProgress(loaded.count, pulls.count)
-                if nextIndex < pulls.count {
-                    let pull = pulls[nextIndex]
+        // PR con más actividad de la que trae una página: se completan por REST.
+        let total = items.count + incomplete.count
+        if !incomplete.isEmpty {
+            items += try await withThrowingTaskGroup(of: PullRequestItem.self, returning: [PullRequestItem].self) { group in
+                var nextIndex = 0
+                var loaded: [PullRequestItem] = []
+                func addNext() {
+                    guard nextIndex < incomplete.count else { return }
+                    let pull = incomplete[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        try await loadPullRequest(pull, owner: owner, repository: repository, login: login)
+                        try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
                     }
                 }
+                for _ in 0..<min(Self.maxConcurrentPulls, incomplete.count) { addNext() }
+                while let item = try await group.next() {
+                    loaded.append(item)
+                    await onProgress(total - incomplete.count + loaded.count, total)
+                    addNext()
+                }
+                return loaded
             }
-            return loaded
         }
         return (login, items.sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt })
     }
 
-    private func loadPullRequest(
-        _ listedPull: PullRequest,
+    /// Consulta GraphQL de solo lectura: una página de PR abiertas con sus reviews,
+    /// comentarios, hilos (con `isResolved`) y el CI del último commit.
+    static let openPullRequestsQuery = """
+    query($owner: String!, $name: String!, $cursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequests(states: OPEN, first: \(pullRequestsPageSize), after: $cursor,
+                     orderBy: {field: CREATED_AT, direction: ASC}) {
+          totalCount
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            number title state createdAt updatedAt url isDraft
+            additions deletions changedFiles
+            mergeable mergeStateStatus headRefOid
+            author { login __typename }
+            labels(first: 100) { nodes { name } }
+            milestone { title }
+            reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+            reviews(first: 100) {
+              pageInfo { hasNextPage endCursor }
+              nodes { author { login __typename } state submittedAt body url commit { oid } }
+            }
+            comments(first: 100) {
+              pageInfo { hasNextPage endCursor }
+              nodes { author { login __typename } url createdAt }
+            }
+            reviewThreads(first: 50) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                isResolved
+                comments(first: 20) {
+                  totalCount
+                  nodes {
+                    databaseId url createdAt
+                    author { login __typename }
+                    replyTo { databaseId }
+                  }
+                }
+              }
+            }
+            commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+          }
+        }
+      }
+    }
+    """
+
+    private func fetchOpenPullRequests(
+        owner: String,
+        repository: String,
+        cursor: String?
+    ) async throws -> (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?) {
+        var variables: [String: Any] = ["owner": owner, "name": repository]
+        if let cursor { variables["cursor"] = cursor }
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "query": Self.openPullRequestsQuery,
+            "variables": variables
+        ])
+        let (data, http) = try await postGraphQL(payload)
+        let response = try GraphQLPullRequestsResponse.decode(data)
+        guard let connection = response.data?.repository?.pullRequests else {
+            let errors = response.errors ?? []
+            if errors.contains(where: { $0.type == "NOT_FOUND" }),
+               !GitHubError.fromGraphQL(http, message: nil).isRateLimit {
+                // La petición REST da el 404 real, con sus cabeceras (scopes del token).
+                do {
+                    _ = try await send("/repos/\(owner)/\(repository)")
+                } catch GitHubError.notFound(let details) {
+                    throw GitHubError.repositoryNotFound("\(owner)/\(repository)", details)
+                }
+            }
+            throw GitHubError.fromGraphQL(http, message: errors.first?.message)
+        }
+        // Datos parciales: GitHub deja en null lo que no pudo leer (p. ej. el CI sin permiso).
+        let partialError = response.errors?.first.map { "GitHub no devolvió todos los datos: «\($0.message)»" }
+        return (connection, partialError)
+    }
+
+    /// Completa por REST la actividad de una PR que no cupo en la consulta GraphQL.
+    private func loadActivity(
+        of pull: PullRequest,
         owner: String,
         repository: String,
         login: String
     ) async throws -> PullRequestItem {
-        let isOpen = listedPull.state == "open"
-        let number = listedPull.number
-        let fullPull: PullRequest
-        let pullReviews: [GitHubReview]
-        let conversation: [GitHubComment]
-        let codeComments: [GitHubComment]
-        let combinedStatus: GitHubStatus?
-        let statusError: String?
-
-        if isOpen {
-            async let detailTask: PullRequest = get("/repos/\(owner)/\(repository)/pulls/\(number)")
-            async let reviewsTask: [GitHubReview] = getAllPages(
-                "/repos/\(owner)/\(repository)/pulls/\(number)/reviews?per_page=100"
-            )
-            async let issueCommentsTask: [GitHubComment] = getAllPages(
-                "/repos/\(owner)/\(repository)/issues/\(number)/comments?per_page=100"
-            )
-            async let inlineCommentsTask: [GitHubComment] = getAllPages(
-                "/repos/\(owner)/\(repository)/pulls/\(number)/comments?per_page=100"
-            )
-            if let listedSha = listedPull.head?.sha {
-                async let statusTask = fetchCommitStatus(owner: owner, repository: repository, sha: listedSha)
-                (fullPull, pullReviews, conversation, codeComments) = try await (
-                    detailTask, reviewsTask, issueCommentsTask, inlineCommentsTask
-                )
-                (combinedStatus, statusError) = try await statusTask
-            } else {
-                (fullPull, pullReviews, conversation, codeComments) = try await (
-                    detailTask, reviewsTask, issueCommentsTask, inlineCommentsTask
-                )
-                if let sha = fullPull.head?.sha {
-                    (combinedStatus, statusError) = try await fetchCommitStatus(
-                        owner: owner, repository: repository, sha: sha
-                    )
-                } else {
-                    (combinedStatus, statusError) = (nil, nil)
-                }
-            }
-        } else {
-            fullPull = listedPull
-            pullReviews = try await getAllPages("/repos/\(owner)/\(repository)/pulls/\(number)/reviews?per_page=100")
-            conversation = []
-            codeComments = []
-            combinedStatus = nil
-            statusError = nil
-        }
-
-        var pull = fullPull
-        pull.ciStatus = combinedStatus?.state
-        pull.ciError = statusError
-        let hasActivity = isOpen && (
-            pullReviews.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
-                || conversation.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
-                || codeComments.contains { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
+        let number = pull.number
+        async let reviewsTask: [GitHubReview] = getAllPages(
+            "/repos/\(owner)/\(repository)/pulls/\(number)/reviews?per_page=100"
         )
-        let hasMyComments = isOpen && PullRequestItem.hasComments(
-            by: login,
-            reviews: pullReviews,
-            issueComments: conversation,
-            inlineComments: codeComments
+        async let issueCommentsTask: [GitHubComment] = getAllPages(
+            "/repos/\(owner)/\(repository)/issues/\(number)/comments?per_page=100"
         )
-        let latestMyCommentUrl = isOpen ? PullRequestItem.latestCommentURL(
-            by: login,
-            reviews: pullReviews,
-            issueComments: conversation,
-            inlineComments: codeComments
-        ) : nil
-        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
-        let approvalDate = PullRequestItem.latestRecentApproval(in: pullReviews, by: login, since: cutoff)
-        let humans = pullReviews.filter {
-            guard let user = $0.user,
-                  user.login.caseInsensitiveCompare(pull.user.login) != .orderedSame else { return false }
-            return user.type != "Bot" && !user.login.hasSuffix("[bot]")
-        }
-        let currentHead = fullPull.head?.sha
-        let myApprovalStatus = PullRequestItem.myApprovalStatus(
-            in: pullReviews,
-            by: login,
-            currentHead: currentHead
+        async let inlineCommentsTask: [GitHubComment] = getAllPages(
+            "/repos/\(owner)/\(repository)/pulls/\(number)/comments?per_page=100"
         )
-        let belongsInCommented = isOpen && (hasActivity || hasMyComments || myApprovalStatus != .none)
-        let (findings, myComments) = belongsInCommented
-            ? try await loadFindings(
-                owner: owner, repository: repository, number: number,
-                author: pull.user.login, login: login, inlineComments: codeComments
-            )
-            : (nil, nil)
-        let latestMyReview = pullReviews
-            .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }
-            .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
-            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
-        let latestHumanReview = humans
-            .compactMap { review -> GitHubReview? in review.submittedAt == nil ? nil : review }
-            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
-        let latestMyReviewIsCurrent = latestMyReview?.commitId != nil
-            && latestMyReview?.commitId == currentHead
-        let hasCurrentHeadReviewByMe = latestMyReviewIsCurrent
-            && ["APPROVED", "COMMENTED"].contains(latestMyReview?.state ?? "")
-        let changesRequestedOnCurrentHead = currentHead != nil && humans.contains {
-            $0.state == "CHANGES_REQUESTED" && $0.commitId == currentHead
-        }
-        let hasFixesAfterReview = currentHead != nil
-            && latestHumanReview?.commitId != nil
-            && latestHumanReview?.commitId != currentHead
-        let hasOtherCurrentHeadApproval = humans.contains {
-            $0.state == "APPROVED" && $0.commitId != nil && $0.commitId == currentHead
-                && $0.user?.login.caseInsensitiveCompare(login) != .orderedSame
-        }
-        return PullRequestItem(
-            pullRequest: pull,
-            repository: "\(owner)/\(repository)",
-            currentUserLogin: login,
-            hasMyActivity: hasActivity,
-            hasMyComments: hasMyComments,
-            latestMyCommentUrl: latestMyCommentUrl,
-            myApprovalStatus: myApprovalStatus,
-            findings: findings,
-            myComments: myComments,
-            approvalDate: approvalDate,
-            humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
-            hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
-            changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
-            hasFixesAfterReview: hasFixesAfterReview,
-            hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
-            isReviewRequested: fullPull.requestedReviewers?.contains {
-                $0.login.caseInsensitiveCompare(login) == .orderedSame
-            } ?? false
+        let (reviews, conversation, codeComments) = try await (reviewsTask, issueCommentsTask, inlineCommentsTask)
+        let threads = try await reviewThreads(
+            owner: owner, repository: repository, number: number, inlineComments: codeComments
+        )
+        return PullRequestItem.open(
+            pull: pull, repository: "\(owner)/\(repository)", login: login,
+            reviews: reviews, issueComments: conversation,
+            inlineComments: codeComments, threads: threads
         )
     }
 
-    /// Hallazgos de los hilos de review. Si GraphQL falla (salvo rate limit o
-    /// 401) se calculan con los comentarios en línea, sin saber si están resueltos.
+    /// Hilos de review. Si GraphQL falla (salvo rate limit o 401) se aproximan
+    /// con los comentarios en línea, sin saber si están resueltos.
+    private func reviewThreads(
+        owner: String,
+        repository: String,
+        number: Int,
+        inlineComments: [GitHubComment]
+    ) async throws -> [ReviewThreadInfo] {
+        guard !inlineComments.isEmpty else { return [] }
+        do {
+            return try await fetchReviewThreads(owner: owner, repository: repository, number: number)
+        } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
+            throw error
+        } catch {
+            return PullRequestFindings.threads(from: inlineComments)
+        }
+    }
+
+    /// Hallazgos de los hilos de review de una PR aprobada.
     private func loadFindings(
         owner: String,
         repository: String,
@@ -2601,15 +2883,9 @@ private struct GitHubClient: Sendable {
         login: String,
         inlineComments: [GitHubComment]
     ) async throws -> (findings: PullRequestFindings?, myComments: PullRequestFindings?) {
-        guard !inlineComments.isEmpty else { return (nil, nil) }
-        let threads: [ReviewThreadInfo]
-        do {
-            threads = try await fetchReviewThreads(owner: owner, repository: repository, number: number)
-        } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
-            throw error
-        } catch {
-            threads = PullRequestFindings.threads(from: inlineComments)
-        }
+        let threads = try await reviewThreads(
+            owner: owner, repository: repository, number: number, inlineComments: inlineComments
+        )
         return (
             PullRequestFindings.summarize(threads: threads, pullRequestAuthor: author),
             PullRequestFindings.summarizeMine(threads: threads, login: login)
@@ -2664,10 +2940,10 @@ private struct GitHubClient: Sendable {
                 "query": query,
                 "variables": variables
             ])
-            let (data, _) = try await postGraphQL(payload)
+            let (data, http) = try await postGraphQL(payload)
             let response = try JSONDecoder().decode(GraphQLReviewThreadsResponse.self, from: data)
             if let firstError = response.errors?.first, response.data?.repository?.pullRequest == nil {
-                throw GitHubError.server(GitHubErrorDetails(statusCode: 200, message: firstError.message))
+                throw GitHubError.fromGraphQL(http, message: firstError.message)
             }
             guard let connection = response.data?.repository?.pullRequest?.reviewThreads else {
                 break
@@ -2688,24 +2964,6 @@ private struct GitHubClient: Sendable {
             }
         }
         return threads
-    }
-
-    private func fetchCommitStatus(
-        owner: String,
-        repository: String,
-        sha: String
-    ) async throws -> (status: GitHubStatus?, error: String?) {
-        do {
-            let status: GitHubStatus = try await get("/repos/\(owner)/\(repository)/commits/\(sha)/status")
-            return (status.totalCount > 0 ? status : nil, nil)
-        } catch GitHubError.notFound {
-            return (nil, nil)
-        } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
-            // No ocultar como "CI no disponible" lo que bloquea toda la carga.
-            throw error
-        } catch {
-            return (nil, error.localizedDescription)
-        }
     }
 
     /// PR del repositorio con alguna review de `login` cuya última actualización
@@ -2816,7 +3074,11 @@ private struct GitHubClient: Sendable {
         request.httpBody = body
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        // `mergeStateStatus` fue una vista previa; en GitHub Enterprise Server antiguos aún lo es.
+        request.setValue(
+            "application/vnd.github+json, application/vnd.github.merge-info-preview+json",
+            forHTTPHeaderField: "Accept"
+        )
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
@@ -2902,16 +3164,9 @@ enum GitHubError: LocalizedError {
 
     static func from(_ http: HTTPURLResponse, body: Data) -> GitHubError {
         struct Body: Decodable { let message: String? }
+        let message = (try? JSONDecoder().decode(Body.self, from: body))?.message
+        let details = details(http, message: message)
         let header = { (name: String) in http.value(forHTTPHeaderField: name) }
-        var details = GitHubErrorDetails(statusCode: http.statusCode)
-        if let message = (try? JSONDecoder().decode(Body.self, from: body))?.message {
-            details.message = String(message.prefix(300))
-        }
-        details.classicScopes = header("X-OAuth-Scopes")
-        details.ssoRequired = header("X-GitHub-SSO")?.lowercased().hasPrefix("required") ?? false
-        details.rateLimitReset = header("X-RateLimit-Reset").flatMap(TimeInterval.init)
-            .map { Date(timeIntervalSince1970: $0) }
-        details.retryAfter = header("Retry-After").flatMap { Int($0) }
 
         switch http.statusCode {
         case 401:
@@ -2927,6 +3182,28 @@ enum GitHubError: LocalizedError {
         default:
             return .server(details)
         }
+    }
+
+    /// GraphQL puede responder 200 con `errors` y sin datos. Como en REST, el
+    /// límite de consultas se detecta solo por las cabeceras.
+    static func fromGraphQL(_ http: HTTPURLResponse, message: String?) -> GitHubError {
+        let details = details(http, message: message)
+        if http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" || details.retryAfter != nil {
+            return .rateLimited(details)
+        }
+        return .server(details)
+    }
+
+    private static func details(_ http: HTTPURLResponse, message: String?) -> GitHubErrorDetails {
+        let header = { (name: String) in http.value(forHTTPHeaderField: name) }
+        var details = GitHubErrorDetails(statusCode: http.statusCode)
+        details.message = message.map { String($0.prefix(300)) }
+        details.classicScopes = header("X-OAuth-Scopes")
+        details.ssoRequired = header("X-GitHub-SSO")?.lowercased().hasPrefix("required") ?? false
+        details.rateLimitReset = header("X-RateLimit-Reset").flatMap(TimeInterval.init)
+            .map { Date(timeIntervalSince1970: $0) }
+        details.retryAfter = header("Retry-After").flatMap { Int($0) }
+        return details
     }
 
     var isRateLimit: Bool {

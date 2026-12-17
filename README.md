@@ -1,7 +1,8 @@
 # Review Desk
 
-App nativa de macOS para consultar las PR de un repositorio de GitHub. Solo hace
-peticiones `GET`; abrir una PR se delega al navegador predeterminado.
+App nativa de macOS para consultar las PR de un repositorio de GitHub. Solo lee:
+peticiones `GET` a la API REST y consultas GraphQL (nunca mutations); abrir una
+PR se delega al navegador predeterminado.
 
 ## Qué muestra
 
@@ -58,12 +59,12 @@ Los archivos nuevos deben añadirse también a `project.pbxproj`.
 ## Token y permisos
 
 Token fine-grained (`github_pat_`) para el propietario y repositorio configurados:
-**Pull requests: Read**, **Commit statuses: Read** y **Metadata: Read** (este
+**Pull requests: Read**, **Commit statuses: Read**, **Checks: Read** y **Metadata: Read** (este
 último lo incluye GitHub). Con un PAT clásico basta el scope `repo` en
 repositorios privados, pero **no es de solo lectura**; la app solo lee, aun así.
 Si la organización usa SSO, pulsa **Configure SSO → Authorize** junto al token o
-GitHub responderá 403. La app usa commit statuses, no check runs, así que el CI
-puede ser incompleto.
+GitHub responderá 403. El CI sale de `statusCheckRollup`, que junta commit
+statuses y check runs; si falta algún permiso, queda «sin confirmar».
 
 Sin token, o si GitHub lo rechaza (401), se muestra la pantalla de conexión. Un
 token nuevo se valida con `GET /user` antes de guardarlo. Eliminarlo de la app
