@@ -16,13 +16,22 @@ Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 
 De más a menos impacto:
 
-1. [x] **Pedir todo en una sola consulta GraphQL por lote de PR (recomendada).** Hecho con lotes de 25 PR, para no arriesgar que GitHub corte la consulta por tiempo; los PR con más actividad de la que cabe se completan por REST. Las Aprobadas siguen cargándose por REST. Una consulta `pullRequests(states: OPEN, first: 50)` trae en una sola respuesta, para 50 PR a la vez:
-   - `isDraft`, `mergeable`, labels y `headRefOid`.
+1. [x] **Pedir todo en una sola consulta GraphQL por lote de PR.** Hecho. Las PR abiertas se piden con una consulta GraphQL de solo lectura por cada 25 PR (`openPullRequestsQuery`). Trae en una sola respuesta:
+   - Detalle: `isDraft`, `mergeable` y `mergeStateStatus`, labels, milestone, reviews solicitadas y `headRefOid`.
    - Las reviews con autor, estado, `commit.oid` y fecha.
-   - Los comentarios y los `reviewThreads` con `isResolved`, que hoy se piden aparte por GraphQL.
-   - `statusCheckRollup`, que junta commit statuses **y check runs**. Así también se resuelve el CI incompleto.
+   - Los comentarios y los `reviewThreads` con `isResolved`.
+   - `statusCheckRollup` del último commit, que junta commit statuses **y check runs**.
 
-   Se pasaría de unas 1.000 peticiones a unas 4–10. Es el cambio más grande: hay que reescribir la carga y el decoding, aunque la lógica pura de `PullRequestItem` y sus tests no cambian. Solo los PR con más de 100 reviews o comentarios necesitarían una página extra.
+   Con 200 PR abiertas se pasa de más de 1.000 peticiones a unas 8. Detalles:
+   - Lotes de 25 y no de 50, para no arriesgar que GitHub corte la consulta por tiempo (`pullRequestsPageSize`).
+   - Las PR con más reviews, comentarios o hilos de los que caben en la consulta se completan por REST (`loadActivity`).
+   - La lógica de cada PR quedó en `PullRequestItem.open`, con las mismas reglas de antes. `GraphQLPullRequestTests` cubre el decoding y el mapeo.
+   - El token fine-grained necesita ahora también **Checks: Read** (ver el README).
+
+   Pendiente:
+   - [ ] Probarlo contra un repo real: los tests usan una respuesta de ejemplo escrita a mano.
+   - [ ] Si va bien, probar a subir `pullRequestsPageSize` a 50.
+   - [ ] Pasar también las **Aprobadas** a GraphQL: hoy piden por REST las reviews, los comentarios y los hilos de cada PR aprobada.
 
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
 
@@ -32,4 +41,4 @@ De más a menos impacto:
 
 ### Nota sobre GraphQL y la regla de «solo GET»
 
-GraphQL usa `POST`, y el CLAUDE.md dice que no se agreguen llamadas que no sean `GET`. El código ya hace un `POST` a GraphQL para los hilos resueltos (`fetchReviewThreads`), así que en la práctica la regla ya es «solo lectura». Antes de hacer la opción 1, conviene actualizar el CLAUDE.md para que diga eso: consultas GraphQL de solo lectura permitidas, nunca mutations.
+Resuelta: el CLAUDE.md y el README ya dicen que la app solo lee. REST solo con `GET`, y GraphQL solo con consultas, nunca mutations.
