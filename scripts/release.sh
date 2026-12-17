@@ -76,8 +76,13 @@ VOLUME_ICON="$WORK/contenido/$APP_NAME.app/Contents/Resources/AppIcon.icns"
 
 # El Finder identifica el disco por su nombre: con otro volumen igual montado
 # la disposición se aplicaría al equivocado.
-[ ! -e "/Volumes/$APP_NAME" ] \
-  || fail "ya hay un volumen '/Volumes/$APP_NAME' montado; expúlsalo y vuelve a ejecutar el script."
+# Si hay uno montado (p. ej. de una ejecución anterior), se expulsa sin forzar.
+if [ -e "/Volumes/$APP_NAME" ]; then
+  echo "Expulsando el volumen '/Volumes/$APP_NAME' que ya estaba montado"
+  hdiutil detach "/Volumes/$APP_NAME" >/dev/null 2>&1 || true
+  [ ! -e "/Volumes/$APP_NAME" ] \
+    || fail "no se pudo expulsar '/Volumes/$APP_NAME' (¿hay archivos abiertos?); expúlsalo a mano y vuelve a ejecutar el script."
+fi
 
 RW_DMG="$WORK/temporal.dmg"
 SIZE_MB=$(( $(du -sm "$WORK/contenido" | cut -f1) + 20 ))
