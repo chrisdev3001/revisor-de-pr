@@ -55,6 +55,37 @@ final class GitHubErrorTests: XCTestCase {
         XCTAssertFalse(fine.contains("Scopes"))
     }
 
+    func testDecodingFailureDetailsNameTheEndpointTheFieldAndTheBody() {
+        let details = decodingDetails(#"[{"login":"ana"},{"login":42}]"#)
+
+        XCTAssertTrue(details.contains("GET https://api.github.com/repos/acme/project/pulls"))
+        XCTAssertTrue(details.contains("HTTP 200"))
+        XCTAssertTrue(details.contains("El tipo no coincide"))
+        XCTAssertTrue(details.contains("Campo: [1].login"))
+        XCTAssertTrue(details.contains(#"{"login":42}"#))
+    }
+
+    func testInvalidJSONDetailsShowWhatCameBack() {
+        let details = decodingDetails("<html>Gateway timeout</html>")
+
+        XCTAssertTrue(details.contains("JSON inválido"))
+        XCTAssertTrue(details.contains("<html>Gateway timeout</html>"))
+    }
+
+    private func decodingDetails(_ body: String) -> String {
+        let response = HTTPURLResponse(
+            url: URL(string: "https://api.github.com/repos/acme/project/pulls")!,
+            statusCode: 200, httpVersion: nil, headerFields: nil
+        )!
+        do {
+            _ = try GitHubResponse.decode([GitHubUser].self, from: Data(body.utf8), http: response)
+            XCTFail("La decodificación debía fallar")
+            return ""
+        } catch {
+            return ErrorReport.details(for: error)
+        }
+    }
+
     private func map(_ status: Int, headers: [String: String] = [:], body: String = "{}") -> GitHubError {
         let response = HTTPURLResponse(
             url: URL(string: "https://api.github.com/repos/acme/project/pulls")!,

@@ -9,7 +9,7 @@ Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 - [ ] **Un solo repo a la vez.** Casi todas las demás cubren varios repos u organizaciones.
 - [ ] **No avisa.** No tiene barra de menús ni notificaciones, así que hay que abrirla. Las apps de barra de menús ganan en esto. Una opción: un ícono en la barra de menús con el número de candidatos.
 - [x] **El CI puede quedar incompleto.** Resuelto con `statusCheckRollup` (opción 1 de rendimiento), que junta commit statuses y check runs.
-- [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 50 PR (opción 1 de «Rendimiento»). Las Aprobadas también usan GraphQL: una búsqueda por cada 50 PR.
+- [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 50 PR (opción 1 de «Rendimiento»). Las Aprobadas también usan GraphQL: una búsqueda por cada tanda de 20 PR, al abrir su pestaña.
 - [ ] **Cuesta distribuirla.** Está firmada ad hoc y no está notarizada, así que otra persona no puede instalarla sin fricción. Hace falta firma Developer ID y notarización.
 
 ## Rendimiento
@@ -31,7 +31,7 @@ De más a menos impacto:
    Pendiente:
    - [ ] Probarlo contra un repo real: los tests usan una respuesta de ejemplo escrita a mano.
    - [ ] Si GitHub corta la consulta por tiempo en repos grandes, bajar `pullRequestsPageSize`.
-   - [x] Pasar también las **Aprobadas** a GraphQL. La búsqueda `search` trae, con el mismo fragmento `Activity`, las reviews, los comentarios y los hilos de cada PR. Mientras una página llega con 50 PR se pide la siguiente. Antes era una búsqueda REST más 3 o 4 peticiones por PR aprobada.
+   - [x] Pasar también las **Aprobadas** a GraphQL. La búsqueda `search` trae, con el mismo fragmento `Activity`, las reviews, los comentarios y los hilos de cada PR. Se piden de 20 en 20 al abrir la pestaña y al llegar al final, paginando con `updated:<` en la búsqueda. Antes era una búsqueda REST más 3 o 4 peticiones por PR aprobada.
 
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
 

@@ -70,9 +70,14 @@ struct ReviewDeskView: View {
             }
             .safeAreaInset(edge: .top) {
                 if let error = model.errorMessage, !model.pullRequests.isEmpty {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let details = model.errorDetails {
+                            ErrorDetailsButton(details: details)
+                        }
+                    }
                         .padding(8)
                         .background(.yellow.opacity(0.15))
                 }
@@ -80,6 +85,9 @@ struct ReviewDeskView: View {
             .navigationTitle(selection.title)
             .toolbar {
                 ToolbarItemGroup {
+                    if selection == .mine {
+                        CopyReviewRequestButton(items: model.items(for: .mine))
+                    }
                     Button {
                         showingSettings = true
                     } label: {
@@ -173,7 +181,8 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true
+                                            showsApproveButton: item.findings?.isAllResolved == true,
+                                            showsActionColumn: true
                                         )
                                     }
                                 } header: {
@@ -192,7 +201,8 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true
+                                            showsApproveButton: item.findings?.isAllResolved == true,
+                                            showsActionColumn: true
                                         )
                                     }
                                 } header: {
@@ -219,6 +229,7 @@ struct ReviewDeskView: View {
                                 // En «Comentadas» solo con todos los minors corregidos.
                                 // Una PR propia no se puede aprobar.
                                 showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
+                                showsActionColumn: !isMine,
                                 highlightsVisited: isCandidates
                             )
                         }
@@ -231,6 +242,40 @@ struct ReviewDeskView: View {
                 }
             }
         }
+    }
+}
+
+/// Abre el detalle técnico de un error, con opción de copiarlo para depurar.
+private struct ErrorDetailsButton: View {
+    let details: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button("Mostrar detalles") { isPresented = true }
+            .controlSize(.small)
+            .sheet(isPresented: $isPresented) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Detalles del error")
+                        .font(.headline)
+                    ScrollView {
+                        Text(details)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack {
+                        Button("Copiar") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(details, forType: .string)
+                        }
+                        Spacer()
+                        Button("Cerrar") { isPresented = false }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                }
+                .padding(20)
+                .frame(width: 620, height: 420)
+            }
     }
 }
 
@@ -251,8 +296,8 @@ private struct RefreshingOverlay: View {
 }
 
 enum ReviewSection: String, CaseIterable, Identifiable {
-    case commented
     case mine
+    case commented
     case candidates
     case approved
 
@@ -275,8 +320,9 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// «Aprobadas»: un apartado por mes, del actual hacia atrás. La fila final
-/// carga el mes anterior al hacerse visible (scroll infinito).
+/// «Aprobadas»: un apartado por mes, del más reciente al más antiguo. No se pide
+/// nada hasta abrir la pestaña: la fila final carga 20 PR al hacerse visible,
+/// tanto la primera vez como al llegar al final (scroll infinito).
 private struct ApprovedList: View {
     @EnvironmentObject private var model: ReviewDeskModel
 
@@ -303,28 +349,18 @@ private struct ApprovedList: View {
         List {
             ForEach(model.approvedMonths, id: \.month) { month in
                 Section(month.month.formatted(.dateTime.month(.wide).year())) {
-                    if month.items.isEmpty {
-                        Text(model.approvedFilter.narrowsApproved
-                            ? "Ninguna PR de este mes coincide con los filtros"
-                            : "Sin PR aprobadas y mergeadas este mes")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(month.items) { item in
-                            PullRequestRow(
-                                item: item,
-                                showStatusColumns: true,
-                                showsConflictsColumn: false,
-                                showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
-                                showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
-                            )
-                        }
+                    ForEach(month.items) { item in
+                        PullRequestRow(
+                            item: item,
+                            showStatusColumns: true,
+                            showsConflictsColumn: false,
+                            showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
+                            showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
+                        )
                     }
                 }
             }
-            if model.approvalsLoadedSince != nil {
-                footer
-            }
+            footer
         }
         .overlay {
             if model.isLoading {
@@ -341,26 +377,40 @@ private struct ApprovedList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
-                Button("Reintentar") { model.requestOlderApprovals() }
+                HStack {
+                    Button("Reintentar") { model.requestMoreApprovals() }
+                    if let details = model.approvalsErrorDetails {
+                        ErrorDetailsButton(details: details)
+                    }
+                }
             }
             .padding(.vertical, 4)
-        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved && !model.isLoadingOlderApprovals {
-            // Filtrando, un mes puede quedar vacío y la fila seguiría visible:
-            // se carga a mano para no recorrer todo el historial de golpe.
-            Button("Cargar el mes anterior") { model.requestOlderApprovals() }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved
+                    && model.approvalsLimit > 0 && !model.isLoadingApprovals {
+            // Filtrando, la fila seguiría visible con pocos resultados: se carga
+            // a mano para no recorrer todo el historial de golpe.
+            VStack(spacing: 6) {
+                if model.items(for: .approved).isEmpty {
+                    Text("Ninguna de las PR cargadas coincide con los filtros")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Cargar 20 más") { model.requestMoreApprovals() }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
         } else if model.hasMoreApprovals {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Cargando el mes anterior…")
+                Text("Cargando PR aprobadas…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            // Se repite al cambiar el mes cargado mientras la fila siga visible.
-            .task(id: model.approvalsLoadedSince) { model.requestOlderApprovals() }
+            // Se repite tras cada tanda mientras la fila siga visible, y tras
+            // «Actualizar» (que reinicia la lista).
+            .task(id: model.approvalsTrigger) { model.requestMoreApprovals() }
         } else {
             Text("No hay más PR aprobadas y mergeadas")
                 .font(.caption)
@@ -368,6 +418,64 @@ private struct ApprovedList: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }
+    }
+}
+
+/// Copia el mensaje para pedir reviews con las PR listadas que no están en draft.
+private struct CopyReviewRequestButton: View {
+    @AppStorage(SettingsKey.reviewRequestTemplate) private var template = ReviewRequestMessage.defaultTemplate
+    @State private var copies = 0
+    @State private var showsCopied = false
+    let items: [PullRequestItem]
+
+    var body: some View {
+        let urls = ReviewRequestMessage.urls(from: items)
+        Button {
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(
+                ReviewRequestMessage.text(template: template, urls: urls), forType: .string
+            ) else { return }
+            copies += 1
+        } label: {
+            Label(showsCopied ? "Copiado" : "Copiar mensaje",
+                  systemImage: showsCopied ? "checkmark" : "doc.on.clipboard")
+                .labelStyle(.titleAndIcon)
+        }
+        .disabled(urls.isEmpty)
+        .help(urls.isEmpty
+            ? "No hay PR listas para revisar en esta lista"
+            : "Copiar el mensaje para pedir reviews por Teams (PR de la lista, sin drafts)")
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            showsCopied = true
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { showsCopied = false }
+        }
+    }
+}
+
+/// Mensaje para avisar al equipo de mis PR listas para revisar.
+enum ReviewRequestMessage {
+    static let placeholder = "{{prs}}"
+    static let defaultTemplate = """
+    ¡Hola equipo! 👋
+
+    Si tenéis un hueco, ¿me echáis una mano revisando alguna de estas PR? Con una revisión con IA es suficiente: ya las he probado a fondo, así que no hace falta que las probéis a mano 🙏
+
+    {{prs}}
+
+    ¡Gracias! 🙌
+    """
+
+    static func urls(from items: [PullRequestItem]) -> [URL] {
+        items.filter { !$0.pullRequest.draft }.map(\.pullRequest.htmlUrl)
+    }
+
+    /// Si la plantilla no tiene `{{prs}}`, los enlaces van al final.
+    static func text(template: String, urls: [URL]) -> String {
+        let links = urls.map(\.absoluteString).joined(separator: "\n")
+        guard template.contains(placeholder) else { return template + "\n\n" + links }
+        return template.replacingOccurrences(of: placeholder, with: links)
     }
 }
 
@@ -687,6 +795,8 @@ private struct PullRequestRow: View {
     /// En «Aprobadas», la fecha de aprobación mientras se ordene por ella.
     var showsApprovalDate: Bool = false
     var showsApproveButton: Bool = false
+    /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
+    var showsActionColumn: Bool = false
     var highlightsVisited: Bool = false
 
     private var isVisited: Bool {
@@ -865,7 +975,7 @@ private struct PullRequestRow: View {
                     }
             }
 
-            if showsApproveButton {
+            if showsActionColumn {
                 Button {
                     model.markVisited(item.pullRequest.htmlUrl)
                     NSWorkspace.shared.open(
@@ -878,11 +988,14 @@ private struct PullRequestRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(item.hasConflicts)
+                .disabled(item.hasConflicts || !showsApproveButton)
                 .frame(width: 88, alignment: .center)
                 .help(item.hasConflicts
                     ? "No se puede aprobar: la PR tiene conflictos con la rama base"
                     : "Abrir «Submit review» de esta PR en GitHub")
+                .opacity(showsApproveButton ? 1 : 0)
+                .allowsHitTesting(showsApproveButton)
+                .accessibilityHidden(!showsApproveButton)
             }
         }
         .padding(.vertical, 4)
@@ -915,6 +1028,8 @@ private struct SettingsView: View {
             ConnectionForm(onConnected: { dismiss() })
             Divider()
             ReviewRulesForm()
+            Divider()
+            ReviewRequestTemplateForm()
         }
         .padding(24)
         .frame(width: 520)
@@ -955,6 +1070,28 @@ private struct ReviewRulesForm: View {
             }
         }
         .textFieldStyle(.roundedBorder)
+    }
+}
+
+private struct ReviewRequestTemplateForm: View {
+    @AppStorage(SettingsKey.reviewRequestTemplate) private var template = ReviewRequestMessage.defaultTemplate
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mensaje para pedir reviews")
+                .font(.headline)
+            TextEditor(text: $template)
+                .font(.body)
+                .frame(height: 130)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+            HStack {
+                Text("\(ReviewRequestMessage.placeholder) se sustituye por los enlaces de tus PR (sin drafts). Si no lo pones, van al final.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Restaurar") { template = ReviewRequestMessage.defaultTemplate }
+            }
+        }
     }
 }
 
@@ -1008,6 +1145,9 @@ private struct ConnectionForm: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let details = model.errorDetails {
+                    ErrorDetailsButton(details: details)
+                }
             } else if let notice = model.notice {
                 Text(notice)
                     .font(.caption)
@@ -1062,6 +1202,7 @@ enum SettingsKey {
     static let blockingLabels = "blockingLabels"
     static let blockingTitleTerms = "blockingTitleTerms"
     static let visitedPullRequests = "visitedPullRequests"
+    static let reviewRequestTemplate = "reviewRequestTemplate"
 }
 
 /// URLs de la API de GitHub: GitHub.com o GitHub Enterprise Server.
@@ -1167,7 +1308,10 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var progress: (done: Int, total: Int)?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { errorDetails = nil }
+    }
+    @Published private(set) var errorDetails: String?
     @Published private(set) var notice: String?
     @Published var candidateFilter = CandidateFilter()
     @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
@@ -1177,17 +1321,21 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var visitedPullRequests = Set(
         UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
     )
-    /// PR aprobadas por mí, por número. Puede incluir aprobaciones anteriores a
-    /// `approvalsLoadedSince`, que no se muestran hasta cargar su mes.
+    /// PR aprobadas por mí encontradas hasta ahora, por número. Puede incluir
+    /// más de las que se muestran (ver `loadedApprovals`).
     @Published private(set) var approvals: [Int: PullRequestItem] = [:]
-    /// Inicio del mes más antiguo cargado por completo en «Aprobadas».
-    @Published private(set) var approvalsLoadedSince: Date?
-    @Published private(set) var isLoadingOlderApprovals = false
-    @Published private(set) var hasMoreApprovals = true
-    @Published private(set) var approvalsError: String?
+    /// Cuántas aprobadas se pueden mostrar: crece de `ApprovalSearch.pageSize`
+    /// en `pageSize`. Es 0 hasta que se abre la pestaña por primera vez.
+    @Published private(set) var approvalsLimit = 0
+    @Published private(set) var isLoadingApprovals = false
+    @Published private var approvalsProgress = ApprovalSearch.Progress()
+    @Published private(set) var approvalsError: String? {
+        didSet { approvalsErrorDetails = nil }
+    }
+    @Published private(set) var approvalsErrorDetails: String?
     private var login: String?
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
-    private var approvalsGeneration = 0
+    @Published private var approvalsGeneration = 0
     private var loadedRepository: String?
     /// Token leído una sola vez del Llavero por ejecución, para no repetir
     /// diálogos de acceso. Nunca se registra ni se muestra.
@@ -1265,6 +1413,7 @@ final class ReviewDeskModel: ObservableObject {
         } catch {
             isVerifying = false
             errorMessage = error.localizedDescription
+            errorDetails = ErrorReport.details(for: error)
             return false
         }
         do {
@@ -1366,57 +1515,63 @@ final class ReviewDeskModel: ObservableObject {
         return titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// PR aprobadas de los meses ya cargados, sin filtrar.
+    /// PR aprobadas que se muestran, sin filtrar.
     private var loadedApprovals: [PullRequestItem] {
-        guard let approvalsLoadedSince else { return [] }
-        return approvals.values.filter { $0.date >= approvalsLoadedSince }
+        approvalsProgress.visible(approvals.values, limit: approvalsLimit)
     }
 
-    /// Meses cargados en «Aprobadas», del actual hacia atrás. El filtro y el
-    /// orden se aplican dentro de cada mes.
+    /// «Aprobadas» agrupadas por mes, del más reciente al más antiguo. El filtro
+    /// y el orden se aplican dentro de cada mes.
     var approvedMonths: [(month: Date, items: [PullRequestItem])] {
-        guard let approvalsLoadedSince else { return [] }
-        let byMonth = Dictionary(grouping: approvals.values) { ApprovalSearch.startOfMonth($0.date) }
-        return ApprovalSearch.months(from: .now, through: approvalsLoadedSince).map { month in
-            (month, approvedFilter.applyToApproved(to: byMonth[month] ?? []))
+        let byMonth = Dictionary(grouping: loadedApprovals) { ApprovalSearch.startOfMonth($0.date) }
+        return byMonth.keys.sorted(by: >).compactMap { month in
+            let items = approvedFilter.applyToApproved(to: byMonth[month] ?? [])
+            return items.isEmpty ? nil : (month, items)
         }
     }
 
-    /// Para el scroll infinito: carga el mes anterior sin atarse a la vida de la vista.
-    func requestOlderApprovals() {
-        Task { await loadOlderApprovals() }
+    var hasMoreApprovals: Bool {
+        !approvalsProgress.isExhausted || approvals.count > approvalsLimit
     }
 
-    func loadOlderApprovals() async {
-        guard let token, !tokenRejected, let login, let since = approvalsLoadedSince,
-              hasMoreApprovals, !isLoadingOlderApprovals, !isLoading,
+    /// Cambia cuando la fila final de «Aprobadas» debe volver a pedir PR.
+    var approvalsTrigger: String { "\(approvalsGeneration)-\(approvalsLimit)-\(isLoading)" }
+
+    /// Para el scroll infinito: carga sin atarse a la vida de la vista.
+    func requestMoreApprovals() {
+        Task { await loadMoreApprovals() }
+    }
+
+    func loadMoreApprovals() async {
+        guard let token, !tokenRejected, let login,
+              hasMoreApprovals, !isLoadingApprovals, !isLoading,
               let settings = try? ConnectionSettings.load(),
               loadedRepository == settings.key else { return }
         let generation = approvalsGeneration
-        let (owner, name) = (settings.owner, settings.repository)
-        let monthStart = Calendar.current.date(byAdding: .month, value: -1, to: since)!
-        isLoadingOlderApprovals = true
+        let target = approvalsLimit + ApprovalSearch.pageSize
+        isLoadingApprovals = true
         approvalsError = nil
-        defer { isLoadingOlderApprovals = false }
+        defer {
+            if generation == approvalsGeneration { isLoadingApprovals = false }
+        }
         do {
             let client = GitHubClient(token: token, baseURL: settings.baseURL)
-            let result = try await client.approvals(
-                owner: owner, repository: name, login: login, from: monthStart, before: since
-            )
-            var hasMore = true
-            if result.reviewedCount == 0 {
-                hasMore = try await client.hasReviewedPulls(
-                    owner: owner, repository: name, login: login, before: monthStart
+            while !approvalsProgress.isExhausted,
+                  approvalsProgress.visible(approvals.values, limit: target).count < target {
+                let result = try await client.approvals(
+                    owner: settings.owner, repository: settings.repository, login: login,
+                    before: approvalsProgress.searchBefore, skipping: approvalsProgress.seen
                 )
+                guard generation == approvalsGeneration else { return }
+                merge(approvals: result.items)
+                approvalsProgress.record(result.found, totalCount: result.totalCount)
             }
-            guard generation == approvalsGeneration else { return }
-            merge(approvals: result.items)
-            hasMoreApprovals = hasMore
-            approvalsLoadedSince = monthStart
+            approvalsLimit = target
         } catch {
             guard generation == approvalsGeneration else { return }
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             approvalsError = error.localizedDescription
+            approvalsErrorDetails = ErrorReport.details(for: error)
         }
     }
 
@@ -1430,10 +1585,10 @@ final class ReviewDeskModel: ObservableObject {
     private func resetApprovals() {
         approvalsGeneration += 1
         approvals = [:]
-        approvalsLoadedSince = nil
-        hasMoreApprovals = true
+        approvalsLimit = 0
+        approvalsProgress = ApprovalSearch.Progress()
         approvalsError = nil
-        isLoadingOlderApprovals = false
+        isLoadingApprovals = false
     }
 
     func refresh() async {
@@ -1476,16 +1631,9 @@ final class ReviewDeskModel: ObservableObject {
                 repository: settings.repository,
                 onProgress: { [weak self] done, total in self?.progress = (done, total) }
             )
-            // Aprobadas: al actualizar se vuelve a empezar por el mes actual.
-            let currentMonth = ApprovalSearch.startOfMonth(.now)
-            let approved = try await client.approvals(
-                owner: settings.owner, repository: settings.repository, login: result.login,
-                from: currentMonth, before: nil
-            )
+            // Aprobadas no se pide aquí: se carga al abrir su pestaña.
             resetApprovals()
             login = result.login
-            merge(approvals: approved.items)
-            approvalsLoadedSince = currentMonth
             let rules = ReviewRules.load()
             pullRequests = result.items.map { $0.with(rules: rules) }
             reconcileCandidateFilter()
@@ -1495,6 +1643,7 @@ final class ReviewDeskModel: ObservableObject {
         } catch {
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             errorMessage = error.localizedDescription
+            errorDetails = ErrorReport.details(for: error)
             phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
         }
     }
@@ -1641,7 +1790,7 @@ enum ConflictStatus: Equatable {
     var label: String {
         switch self {
         case .conflicts: "Conflictos"
-        case .clean: "No"
+        case .clean: "Sin conflictos"
         case .unconfirmed: "Sin confirmar"
         }
     }
@@ -1995,6 +2144,19 @@ struct PullRequestItem: Identifiable {
         pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) == .orderedSame
     }
     var belongsInMine: Bool { pullRequest.state == "open" && isMine }
+    /// Los hilos se cargan para «Comentadas» y para «Mis PR»; en las mías hacen
+    /// falta aunque todavía no haya respondido a nadie.
+    static func needsFindings(
+        for pullRequest: PullRequest,
+        login: String,
+        hasMyActivity: Bool,
+        hasMyComments: Bool,
+        myApprovalStatus: MyApprovalStatus
+    ) -> Bool {
+        guard pullRequest.state == "open" else { return false }
+        let isMine = pullRequest.user.login.caseInsensitiveCompare(login) == .orderedSame
+        return isMine || hasMyActivity || hasMyComments || myApprovalStatus != .none
+    }
     var isOtherAuthorsOpenPullRequest: Bool {
         pullRequest.state == "open"
             && !isMine
@@ -2264,23 +2426,42 @@ struct GitHubComment: Decodable {
         self.createdAt = createdAt
     }
 }
-/// Búsqueda de PR revisadas por mí, por ventanas de fecha de actualización.
-/// Una review actualiza la PR, así que una PR aprobada en el mes M tiene su
-/// última actualización en M o después: cargando los meses desde el actual
-/// hacia atrás, cada mes queda completo al cargar su ventana.
+/// Búsqueda de PR revisadas por mí, de la actualizada más recientemente a la
+/// más antigua, en páginas de `pageSize`.
 enum ApprovalSearch {
-    static func query(owner: String, repository: String, login: String, from: Date?, before: Date?) -> String {
-        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "reviewed-by:\(login)"]
-        switch (from, before) {
-        case let (from?, before?):
-            terms.append("updated:\(format(from))..\(format(before.addingTimeInterval(-1)))")
-        case let (from?, nil):
-            terms.append("updated:>=\(format(from))")
-        case let (nil, before?):
-            terms.append("updated:<\(format(before))")
-        case (nil, nil):
-            break
+    static let pageSize = 20
+
+    /// Hasta dónde ha llegado la búsqueda. Pagina por fecha de actualización y
+    /// no por número de página, así no la corta el tope de 1000 resultados.
+    struct Progress {
+        private(set) var seen: Set<Int> = []
+        private(set) var oldestUpdate: Date?
+        private(set) var isExhausted = false
+
+        /// La página siguiente incluye el segundo de la última PR vista, por si
+        /// hay otras actualizadas en ese mismo segundo.
+        var searchBefore: Date? { oldestUpdate?.addingTimeInterval(1) }
+
+        mutating func record(_ found: [(number: Int, updatedAt: Date)], totalCount: Int) {
+            let previousCount = seen.count
+            seen.formUnion(found.map(\.number))
+            if let oldest = found.map(\.updatedAt).min() { oldestUpdate = oldest }
+            isExhausted = totalCount <= found.count || seen.count == previousCount
         }
+
+        /// Las `limit` aprobaciones más recientes que ya son definitivas. Una
+        /// review actualiza la PR, así que lo que falta por buscar solo puede
+        /// tener aprobaciones anteriores a `oldestUpdate`.
+        func visible(_ items: some Sequence<PullRequestItem>, limit: Int) -> [PullRequestItem] {
+            let cutoff = isExhausted ? .distantPast : (oldestUpdate ?? .distantFuture)
+            return Array(items.filter { $0.date >= cutoff }.sorted { $0.date > $1.date }.prefix(limit))
+        }
+    }
+
+    static func query(owner: String, repository: String, login: String, before: Date?) -> String {
+        // `Progress` necesita las más recientes primero: en GraphQL el orden va en la búsqueda.
+        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "reviewed-by:\(login)", "sort:updated-desc"]
+        if let before { terms.append("updated:<\(format(before))") }
         return terms.joined(separator: " ")
     }
 
@@ -2297,16 +2478,6 @@ enum ApprovalSearch {
         calendar.dateInterval(of: .month, for: date)!.start
     }
 
-    /// Inicios de mes desde el de `now` hasta `oldest` (incluido), del más reciente al más antiguo.
-    static func months(from now: Date, through oldest: Date, calendar: Calendar = .current) -> [Date] {
-        var months: [Date] = []
-        var month = startOfMonth(now, calendar: calendar)
-        while month >= oldest {
-            months.append(month)
-            month = calendar.date(byAdding: .month, value: -1, to: month)!
-        }
-        return months
-    }
 }
 
 /// Error de una respuesta GraphQL.
@@ -2591,7 +2762,7 @@ extension PullRequestItem {
     }
 
     /// Calcula los indicadores de una PR abierta a partir de su actividad.
-    /// `threads` se usa solo si la PR va en Comentadas.
+    /// `threads` se usa solo si la PR va en Comentadas o es mía (`needsFindings`).
     static func open(
         pull: PullRequest,
         repository: String,
@@ -2620,11 +2791,14 @@ extension PullRequestItem {
         }
         let currentHead = pull.head?.sha
         let approvalStatus = myApprovalStatus(in: pullReviews, by: login, currentHead: currentHead)
-        let belongsInCommented = hasActivity || hasMyComments || approvalStatus != .none
-        let findings = belongsInCommented
+        let needsFindings = needsFindings(
+            for: pull, login: login,
+            hasMyActivity: hasActivity, hasMyComments: hasMyComments, myApprovalStatus: approvalStatus
+        )
+        let findings = needsFindings
             ? PullRequestFindings.summarize(threads: threads, pullRequestAuthor: pull.user.login)
             : nil
-        let myComments = belongsInCommented
+        let myComments = needsFindings
             ? PullRequestFindings.summarizeMine(threads: threads, login: login)
             : nil
         let latestMyReview = pullReviews
@@ -2716,13 +2890,6 @@ private struct GitHubClient: Sendable {
     /// PR por consulta GraphQL. Mientras una página llegue llena se pide la
     /// siguiente; una página con menos (o vacía) indica que no hay más.
     static let pullRequestsPageSize = 50
-
-    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(type, from: data)
-    }
 
     func currentUser() async throws -> GitHubUser {
         try await get("/user")
@@ -2826,24 +2993,17 @@ private struct GitHubClient: Sendable {
     }
     """ + activityFragment
 
-    /// Consulta GraphQL de solo lectura: una página de la búsqueda de PR
-    /// revisadas por mí (`ApprovalSearch.query`), con su actividad.
+    /// Consulta GraphQL de solo lectura: una página de `ApprovalSearch.pageSize`
+    /// PR de la búsqueda de revisadas por mí (`ApprovalSearch.query`), con su
+    /// actividad. Se pagina con `updated:<` en la búsqueda, no con cursor.
     static let reviewedPullRequestsQuery = """
-    query($query: String!, $cursor: String) {
-      search(query: $query, type: ISSUE, first: \(pullRequestsPageSize), after: $cursor) {
+    query($query: String!) {
+      search(query: $query, type: ISSUE, first: \(ApprovalSearch.pageSize)) {
         issueCount
-        pageInfo { hasNextPage endCursor }
         nodes { ... on PullRequest { ...Activity } }
       }
     }
     """ + activityFragment
-
-    /// Solo el número de resultados de una búsqueda.
-    static let searchCountQuery = """
-    query($query: String!) {
-      search(query: $query, type: ISSUE, first: 1) { issueCount }
-    }
-    """
 
     private func fetchOpenPullRequests(
         owner: String,
@@ -3035,30 +3195,23 @@ private struct GitHubClient: Sendable {
         return threads
     }
 
-    /// PR del repositorio con alguna review de `login` cuya última actualización
-    /// cae en [`from`, `before`) (sin `before`: hasta ahora), con la fecha de la
-    /// última aprobación de `login` en cada una. `reviewedCount` cuenta las PR
-    /// revisadas encontradas, aprobadas o no.
+    /// Una página de PR del repositorio con alguna review de `login`, actualizadas
+    /// antes de `before`. `items` trae las que `login` aprobó (sin las de
+    /// `skipping`) y `found`, todas las de la página, aprobadas o no.
     func approvals(
         owner: String,
         repository: String,
         login: String,
-        from: Date,
-        before: Date?
-    ) async throws -> (items: [PullRequestItem], reviewedCount: Int) {
-        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: from, before: before)
+        before: Date?,
+        skipping: Set<Int>
+    ) async throws -> (items: [PullRequestItem], found: [(number: Int, updatedAt: Date)], totalCount: Int) {
+        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, before: before)
         let fullName = "\(owner)/\(repository)"
-        var found: [GraphQLPullRequest] = []
-        var cursor: String? = nil
-        repeat {
-            let page = try await searchPullRequests(query: query, cursor: cursor)
-            found += page.items
-            cursor = page.nextCursor(pageSize: Self.pullRequestsPageSize)
-        } while cursor != nil
+        let page = try await search(Self.reviewedPullRequestsQuery, variables: ["query": query])
 
         var items: [PullRequestItem] = []
         var incomplete: [PullRequest] = []
-        for node in found {
+        for node in page.items where !skipping.contains(node.number) {
             if node.hasCompleteActivity {
                 if let item = PullRequestItem.approved(
                     pull: node.pullRequest, repository: fullName, login: login,
@@ -3080,23 +3233,8 @@ private struct GitHubClient: Sendable {
                 inlineComments: activity.inlineComments, threads: activity.threads
             )
         }.compactMap { $0 }
-        return (items, found.count)
-    }
-
-    /// ¿Hay alguna PR revisada por `login` actualizada antes de `before`?
-    func hasReviewedPulls(owner: String, repository: String, login: String, before: Date) async throws -> Bool {
-        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
-        let page = try await search(Self.searchCountQuery, variables: ["query": query])
-        return (page.totalCount ?? 0) > 0
-    }
-
-    private func searchPullRequests(
-        query: String,
-        cursor: String?
-    ) async throws -> GraphQLConnection<GraphQLPullRequest> {
-        var variables: [String: Any] = ["query": query]
-        if let cursor { variables["cursor"] = cursor }
-        return try await search(Self.reviewedPullRequestsQuery, variables: variables)
+        let found = page.items.map { (number: $0.number, updatedAt: $0.updatedAt ?? $0.createdAt) }
+        return (items, found, page.totalCount ?? found.count)
     }
 
     private func search(
@@ -3152,8 +3290,8 @@ private struct GitHubClient: Sendable {
     }
 
     private func get<T: Decodable>(_ path: String) async throws -> T {
-        let (data, _) = try await send(path)
-        return try decode(T.self, from: data)
+        let (data, http) = try await send(path)
+        return try GitHubResponse.decode(T.self, from: data, http: http)
     }
 
     private func getAllPages<T: Decodable>(_ path: String) async throws -> [T] {
@@ -3169,7 +3307,7 @@ private struct GitHubClient: Sendable {
 
     private func getPage<T: Decodable>(_ path: String) async throws -> ([T], String?) {
         let (data, http) = try await send(path)
-        return (try decode([T].self, from: data), nextPage(http))
+        return (try GitHubResponse.decode([T].self, from: data, http: http), nextPage(http))
     }
 
     private func nextPage(_ http: HTTPURLResponse) -> String? {
@@ -3177,6 +3315,83 @@ private struct GitHubClient: Sendable {
         return links.first { $0.contains("rel=\"next\"") }
             .flatMap { $0.firstMatch(of: /<([^>]+)>/)?.1 }
             .map(String.init)
+    }
+}
+
+enum GitHubResponse {
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data, http: HTTPURLResponse) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(type, from: data)
+        } catch let error as DecodingError {
+            throw ResponseDecodingError(
+                underlying: error,
+                type: String(describing: type),
+                url: http.url,
+                statusCode: http.statusCode,
+                contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                body: data
+            )
+        }
+    }
+}
+
+/// Una respuesta de GitHub que no se pudo decodificar, con lo necesario para depurarla.
+struct ResponseDecodingError: LocalizedError {
+    let underlying: DecodingError
+    let type: String
+    let url: URL?
+    let statusCode: Int
+    let contentType: String?
+    let body: Data
+
+    private static let maxBodyBytes = 2000
+
+    var errorDescription: String? {
+        "No se han podido leer los datos de GitHub porque la respuesta no tiene el formato esperado."
+    }
+
+    var details: String {
+        let (problem, context): (String, DecodingError.Context?) = switch underlying {
+        case .keyNotFound(let key, let context): ("Falta la clave «\(key.stringValue)»", context)
+        case .valueNotFound(let type, let context): ("Valor nulo o ausente donde se esperaba \(type)", context)
+        case .typeMismatch(let type, let context): ("El tipo no coincide: se esperaba \(type)", context)
+        case .dataCorrupted(let context): ("Datos corruptos o JSON inválido", context)
+        @unknown default: ("\(underlying)", nil)
+        }
+        let path = context?.codingPath
+            .map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }
+            .joined(separator: ".") ?? ""
+        var lines = [
+            "Petición: GET \(url?.absoluteString ?? "desconocida")",
+            "Respuesta: HTTP \(statusCode) · \(contentType ?? "sin Content-Type") · \(body.count) bytes",
+            "Tipo esperado: \(type)",
+            "Problema: \(problem)",
+            "Campo: \(path.isEmpty ? "(raíz)" : path)"
+        ]
+        if let description = context?.debugDescription {
+            lines.append("Descripción: \(description)")
+        }
+        if let cause = context?.underlyingError {
+            lines.append("Causa: \(cause)")
+        }
+        let truncated = body.count > Self.maxBodyBytes ? " (primeros \(Self.maxBodyBytes) bytes)" : ""
+        lines.append("\nCuerpo\(truncated):\n\(String(decoding: body.prefix(Self.maxBodyBytes), as: UTF8.self))")
+        return lines.joined(separator: "\n")
+    }
+}
+
+enum ErrorReport {
+    static func details(for error: Error) -> String {
+        if let error = error as? ResponseDecodingError { return error.details }
+        let nsError = error as NSError
+        var lines = [error.localizedDescription, "", "\(nsError.domain) (código \(nsError.code))"]
+        if let url = (error as? URLError)?.failingURL {
+            lines.append("URL: \(url.absoluteString)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

@@ -12,31 +12,60 @@ final class ApprovalSearchTests: XCTestCase {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
     }
 
-    func testMonthWindowIsInclusiveAndUsesExactUTCInstants() {
-        let query = ApprovalSearch.query(
-            owner: "acme", repository: "project", login: "myuser",
-            from: date(2026, 11, 1), before: date(2026, 12, 1)
+    func testFirstPageHasNoDateLimitAndLaterPagesUseExactUTCInstants() {
+        XCTAssertEqual(
+            ApprovalSearch.query(owner: "acme", repository: "project", login: "myuser", before: nil),
+            "is:pr is:merged repo:acme/project reviewed-by:myuser sort:updated-desc"
         )
         XCTAssertEqual(
-            query,
-            "is:pr is:merged repo:acme/project reviewed-by:myuser updated:2026-10-31T23:00:00+00:00..2026-11-30T22:59:59+00:00"
+            ApprovalSearch.query(owner: "acme", repository: "project", login: "myuser", before: date(2026, 12, 1)),
+            "is:pr is:merged repo:acme/project reviewed-by:myuser sort:updated-desc updated:<2026-11-30T23:00:00+00:00"
         )
     }
 
-    func testOpenEndedWindowsForCurrentMonthAndOlderCheck() {
-        XCTAssertTrue(ApprovalSearch.query(owner: "a", repository: "b", login: "c", from: date(2026, 12, 1), before: nil)
-            .hasSuffix("updated:>=2026-11-30T23:00:00+00:00"))
-        XCTAssertTrue(ApprovalSearch.query(owner: "a", repository: "b", login: "c", from: nil, before: date(2026, 12, 1))
-            .hasSuffix("updated:<2026-11-30T23:00:00+00:00"))
+    func testProgressAdvancesToTheOldestUpdateAndStopsOnTheLastPage() {
+        var progress = ApprovalSearch.Progress()
+        XCTAssertNil(progress.searchBefore)
+        progress.record([(1, date(2026, 12, 10)), (2, date(2026, 12, 5))], totalCount: 3)
+        XCTAssertFalse(progress.isExhausted)
+        XCTAssertEqual(progress.searchBefore, date(2026, 12, 5).addingTimeInterval(1))
+        progress.record([(2, date(2026, 12, 5)), (3, date(2026, 11, 1))], totalCount: 2)
+        XCTAssertTrue(progress.isExhausted)
+        XCTAssertEqual(progress.seen, [1, 2, 3])
     }
 
-    func testMonthsGoFromTheCurrentMonthBackToTheOldestLoaded() {
-        let months = ApprovalSearch.months(from: date(2026, 12, 14, 10), through: date(2026, 10, 1), calendar: calendar)
-        XCTAssertEqual(months, [date(2026, 12, 1), date(2026, 11, 1), date(2026, 10, 1)])
-        XCTAssertEqual(
-            ApprovalSearch.months(from: date(2026, 12, 14), through: date(2026, 12, 1), calendar: calendar),
-            [date(2026, 12, 1)]
-        )
+    func testProgressStopsWhenAPageBringsNothingNew() {
+        var progress = ApprovalSearch.Progress()
+        progress.record([(1, date(2026, 12, 10))], totalCount: 5)
+        progress.record([(1, date(2026, 12, 10))], totalCount: 5)
+        XCTAssertTrue(progress.isExhausted)
+    }
+
+    func testOnlyApprovalsThatCannotBePrecededByUnsearchedOnesAreVisible() {
+        func item(_ number: Int, approved: Date) -> PullRequestItem {
+            PullRequestItem(
+                pullRequest: PullRequest(
+                    number: number, title: "PR", state: "closed", createdAt: approved, updatedAt: approved,
+                    user: GitHubUser(login: "alice", type: "User"),
+                    htmlUrl: URL(string: "https://github.com/acme/project/pull/\(number)")!,
+                    draft: false, additions: nil, deletions: nil, changedFiles: nil, mergeableState: nil,
+                    head: nil, labels: [], milestone: nil, requestedReviewers: nil
+                ),
+                repository: "acme/project", currentUserLogin: "myuser",
+                hasMyActivity: false, hasMyComments: false, latestMyCommentUrl: nil,
+                myApprovalStatus: .approved, findings: nil, myComments: nil, approvalDate: approved,
+                humanReviewCount: 0, hasCurrentHeadReviewByMe: false, changesRequestedOnCurrentHead: false,
+                hasFixesAfterReview: false, hasOtherCurrentHeadApproval: false, isReviewRequested: false
+            )
+        }
+        let items = [item(1, approved: date(2026, 10, 1)), item(2, approved: date(2026, 12, 8)), item(3, approved: date(2026, 12, 9))]
+        var progress = ApprovalSearch.Progress()
+        XCTAssertTrue(progress.visible(items, limit: 20).isEmpty)
+        progress.record([(3, date(2026, 12, 10)), (2, date(2026, 12, 8)), (1, date(2026, 12, 5))], totalCount: 9)
+        XCTAssertEqual(progress.visible(items, limit: 20).map(\.id), [3, 2])
+        XCTAssertEqual(progress.visible(items, limit: 1).map(\.id), [3])
+        progress.record([(4, date(2026, 9, 1))], totalCount: 1)
+        XCTAssertEqual(progress.visible(items, limit: 20).map(\.id), [3, 2, 1])
     }
 }
 
@@ -60,6 +89,25 @@ final class PullRequestReviewURLTests: XCTestCase {
             PullRequestReviewURL.submitReviewURL(for: withFiles).absoluteString,
             "https://github.com/acme/project/pull/2145/files#submit-review"
         )
+    }
+}
+
+final class ReviewRequestMessageTests: XCTestCase {
+    private let urls = [
+        URL(string: "https://github.com/acme/project/pull/1")!,
+        URL(string: "https://github.com/acme/project/pull/2")!
+    ]
+    private let links = "https://github.com/acme/project/pull/1\nhttps://github.com/acme/project/pull/2"
+
+    func testPlaceholderIsReplacedByOneLinkPerLine() {
+        XCTAssertEqual(
+            ReviewRequestMessage.text(template: "Hola\n{{prs}}\nGracias", urls: urls),
+            "Hola\n\(links)\nGracias"
+        )
+    }
+
+    func testLinksAreAppendedWhenTheTemplateHasNoPlaceholder() {
+        XCTAssertEqual(ReviewRequestMessage.text(template: "Hola", urls: urls), "Hola\n\n\(links)")
     }
 }
 

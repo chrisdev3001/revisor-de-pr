@@ -11,18 +11,19 @@ PR se delega al navegador predeterminado.
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y
   commits posteriores a reviews previas.
-- **Aprobadas**: PR con una review tuya `APPROVED`, agrupadas por mes. Al
-  abrir se carga el mes actual; al llegar al final de la lista se carga el mes
-  anterior (scroll infinito). La fecha mostrada es `submitted_at` de tu última
+- **Aprobadas**: PR con una review tuya `APPROVED`, agrupadas por mes. No se
+  cargan hasta abrir la pestaña: entonces se traen las 20 más recientes y, al
+  llegar al final de la lista, otras 20 (scroll infinito). La fecha mostrada es `submitted_at` de tu última
   aprobación, incluso si la PR ya se cerró o fusionó. **Actualizar** vuelve a
-  empezar por el mes actual. Estas filas no muestran CI: se obtienen con la
-  búsqueda de GitHub, que no lo incluye y tiene un límite propio de unas 30
-  consultas por minuto. Incluyen las columnas **Hallazgos**, **Comentada** y
+  empezar por las 20 más recientes. Estas filas no muestran CI: se obtienen con la
+  búsqueda GraphQL de GitHub, que trae en una consulta las reviews, comentarios e
+  hilos de cada PR, pero no el CI. Las búsquedas cuentan para el límite de
+  GraphQL y GitHub puede aplicarles límites secundarios. Incluyen las columnas **Hallazgos**, **Comentada** y
   **Approve** de Comentadas. Un hallazgo es un hilo de review abierto por
   alguien que no es el autor ni un bot (no solo tus hilos), y cuenta como
   corregido si está resuelto o tiene alguna respuesta.
   Se pueden filtrar por autor y milestone y ordenar (dentro de cada mes).
-  Con un filtro activo, los meses anteriores se cargan con un botón.
+  Con un filtro activo, las siguientes 20 se cargan con un botón.
 
 Los cambios posteriores a una review permiten recomendar una re-review; un
 `CHANGES_REQUESTED` sobre el head actual la deja fuera. Las señales que no están
