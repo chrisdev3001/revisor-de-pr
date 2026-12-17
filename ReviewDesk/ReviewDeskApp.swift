@@ -385,19 +385,30 @@ private struct ApprovedList: View {
             }
             .padding(.vertical, 4)
         } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved
-                    && model.approvalsLimit > 0 && !model.isLoadingApprovals {
-            // Filtrando, la fila seguiría visible con pocos resultados: se carga
-            // a mano para no recorrer todo el historial de golpe.
+                    && model.approvalsLimit > 0 {
+            // Filtrando, una tanda puede no añadir filas y el final seguiría a la
+            // vista: se carga una vez por llegada, sin encadenar, para no recorrer
+            // todo el historial de golpe. El botón cubre ese caso.
             VStack(spacing: 6) {
                 if model.items(for: .approved).isEmpty {
                     Text("Ninguna de las PR cargadas coincide con los filtros")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Button("Cargar 10 más") { model.requestMoreApprovals() }
+                if model.isLoadingApprovals {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Cargando PR aprobadas…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button("Cargar 10 más") { model.requestMoreApprovals() }
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
+            .onAppear { model.requestMoreApprovals() }
         } else if model.hasMoreApprovals {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)

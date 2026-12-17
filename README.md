@@ -23,7 +23,8 @@ PR se delega al navegador predeterminado.
   alguien que no es el autor ni un bot (no solo tus hilos), y cuenta como
   corregido si está resuelto o tiene alguna respuesta.
   Se pueden filtrar por autor y milestone y ordenar (dentro de cada mes).
-  Con un filtro activo, las siguientes 10 se cargan con un botón.
+  Con un filtro activo, se cargan otras 10 cada vez que llegas al final (o con
+  el botón, si la tanda no añadió ninguna que coincida).
 
 Los cambios posteriores a una review permiten recomendar una re-review; un
 `CHANGES_REQUESTED` sobre el head actual la deja fuera. Las señales que no están
