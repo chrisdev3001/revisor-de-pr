@@ -293,8 +293,8 @@ private struct RefreshingOverlay: View {
 }
 
 enum ReviewSection: String, CaseIterable, Identifiable {
-    case commented
     case mine
+    case commented
     case candidates
     case approved
 
