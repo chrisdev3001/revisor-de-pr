@@ -1705,7 +1705,7 @@ enum ConflictStatus: Equatable {
     var label: String {
         switch self {
         case .conflicts: "Conflictos"
-        case .clean: "No"
+        case .clean: "Sin conflictos"
         case .unconfirmed: "Sin confirmar"
         }
     }
