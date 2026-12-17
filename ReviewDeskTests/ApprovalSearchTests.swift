@@ -30,13 +30,6 @@ final class ApprovalSearchTests: XCTestCase {
             .hasSuffix("updated:<2026-11-30T23:00:00+00:00"))
     }
 
-    func testPathEncodesThePlusSignOfTheOffset() {
-        let path = ApprovalSearch.path(query: "updated:>=2026-11-30T23:00:00+00:00", perPage: 100)
-        XCTAssertFalse(path.contains("+"))
-        XCTAssertTrue(path.contains("%2B00:00"))
-        XCTAssertTrue(path.hasSuffix("&sort=updated&order=desc&per_page=100"))
-    }
-
     func testMonthsGoFromTheCurrentMonthBackToTheOldestLoaded() {
         let months = ApprovalSearch.months(from: date(2026, 12, 14, 10), through: date(2026, 10, 1), calendar: calendar)
         XCTAssertEqual(months, [date(2026, 12, 1), date(2026, 11, 1), date(2026, 10, 1)])

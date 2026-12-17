@@ -78,6 +78,35 @@ final class GraphQLPullRequestTests: XCTestCase {
         XCTAssertNil(try page(0).nextCursor(pageSize: 50))
     }
 
+    func testDecodesTheReviewedSearchIntoApprovedRows() throws {
+        let response = try GraphQLSearchResponse.decode(Data(Self.search.utf8))
+        let connection = try XCTUnwrap(response.data?.search?.connection)
+        XCTAssertEqual(connection.totalCount, 2)
+        XCTAssertNil(connection.nextCursor(pageSize: 50))
+
+        let rows = connection.items.map { node in
+            PullRequestItem.approved(
+                pull: node.pullRequest, repository: "acme/project", login: "yo",
+                reviews: node.reviewList, issueComments: node.issueComments,
+                inlineComments: node.inlineComments, threads: node.threads
+            )
+        }
+        let approved = try XCTUnwrap(rows.first ?? nil)
+        XCTAssertEqual(approved.pullRequest.state, "closed")
+        XCTAssertNil(approved.pullRequest.ciStatus)
+        XCTAssertNil(approved.pullRequest.additions)
+        XCTAssertEqual(approved.myApprovalStatus, .approved)
+        XCTAssertEqual(approved.approvalDate, ISO8601DateFormatter().date(from: "2026-11-20T09:00:00Z"))
+        XCTAssertFalse(approved.belongsInCommented)
+        // Revisada sin aprobar: no es una fila de Aprobadas.
+        XCTAssertNil(rows.last ?? nil)
+    }
+
+    func testTheSearchCountDecodesWithoutNodes() throws {
+        let response = try GraphQLSearchResponse.decode(Data(#"{"data":{"search":{"issueCount":3}}}"#.utf8))
+        XCTAssertEqual(response.data?.search?.connection.totalCount, 3)
+    }
+
     func testStatusCheckRollupMapsToCIStatusAndNeverInventsSuccess() {
         XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "SUCCESS"), .success)
         XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "FAILURE"), .failure)
@@ -113,6 +142,73 @@ final class GraphQLPullRequestTests: XCTestCase {
         )!
         return GitHubError.fromGraphQL(response, message: "Something went wrong")
     }
+
+    private static let search = #"""
+    {
+      "data": {
+        "search": {
+          "issueCount": 2,
+          "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjI=" },
+          "nodes": [
+            {
+              "number": 3,
+              "title": "Arregla login",
+              "state": "MERGED",
+              "createdAt": "2026-11-10T10:00:00Z",
+              "updatedAt": "2026-11-21T10:00:00Z",
+              "url": "https://github.com/acme/project/pull/3",
+              "isDraft": false,
+              "author": { "login": "ana", "__typename": "User" },
+              "labels": { "nodes": [] },
+              "milestone": null,
+              "reviews": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "author": { "login": "yo", "__typename": "User" },
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-20T09:00:00Z",
+                    "body": "",
+                    "url": "https://github.com/acme/project/pull/3#pullrequestreview-5",
+                    "commit": { "oid": "h1" }
+                  }
+                ]
+              },
+              "comments": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+              "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+            },
+            {
+              "number": 4,
+              "title": "Refactor",
+              "state": "MERGED",
+              "createdAt": "2026-11-12T10:00:00Z",
+              "updatedAt": "2026-11-22T10:00:00Z",
+              "url": "https://github.com/acme/project/pull/4",
+              "isDraft": false,
+              "author": { "login": "luis", "__typename": "User" },
+              "labels": { "nodes": [] },
+              "milestone": null,
+              "reviews": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "author": { "login": "yo", "__typename": "User" },
+                    "state": "COMMENTED",
+                    "submittedAt": "2026-11-15T09:00:00Z",
+                    "body": "Una duda",
+                    "url": "https://github.com/acme/project/pull/4#pullrequestreview-6",
+                    "commit": { "oid": "h2" }
+                  }
+                ]
+              },
+              "comments": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+              "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+            }
+          ]
+        }
+      }
+    }
+    """#
 
     private static let page = #"""
     {

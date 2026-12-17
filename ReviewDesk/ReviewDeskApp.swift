@@ -2264,33 +2264,6 @@ struct GitHubComment: Decodable {
         self.createdAt = createdAt
     }
 }
-/// Resultado de `GET /search/issues`: las PR llegan con forma de issue.
-private struct SearchResult: Decodable {
-    let totalCount: Int
-    let items: [SearchIssue]
-}
-private struct SearchIssue: Decodable {
-    let number: Int
-    let title: String
-    let state: String
-    let createdAt: Date
-    let updatedAt: Date?
-    let user: GitHubUser
-    let htmlUrl: URL
-    let draft: Bool?
-    let labels: [GitHubLabel]
-    let milestone: GitHubMilestone?
-
-    var pullRequest: PullRequest {
-        PullRequest(
-            number: number, title: title, state: state, createdAt: createdAt, updatedAt: updatedAt,
-            user: user, htmlUrl: htmlUrl, draft: draft ?? false, additions: nil, deletions: nil,
-            changedFiles: nil, mergeableState: nil, head: nil, labels: labels, milestone: milestone,
-            requestedReviewers: nil
-        )
-    }
-}
-
 /// Búsqueda de PR revisadas por mí, por ventanas de fecha de actualización.
 /// Una review actualiza la PR, así que una PR aprobada en el mes M tiene su
 /// última actualización en M o después: cargando los meses desde el actual
@@ -2309,13 +2282,6 @@ enum ApprovalSearch {
             break
         }
         return terms.joined(separator: " ")
-    }
-
-    static func path(query: String, perPage: Int) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~:/")
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
-        return "/search/issues?q=\(encoded)&sort=updated&order=desc&per_page=\(perPage)"
     }
 
     /// Instante exacto en UTC con desfase explícito, como pide la sintaxis de GitHub.
@@ -2466,7 +2432,8 @@ struct GraphQLPullRequest: Decodable {
         PullRequest(
             number: number,
             title: title,
-            state: state.lowercased(),
+            // REST solo distingue «open» y «closed»: una PR mergeada está «closed».
+            state: state == "MERGED" ? "closed" : state.lowercased(),
             createdAt: createdAt,
             updatedAt: updatedAt,
             user: author?.user ?? GitHubUser(login: "ghost", type: nil),
@@ -2561,7 +2528,68 @@ struct GraphQLPullRequestsResponse: Decodable {
     }
 }
 
+/// Respuesta de una página de `search` (o solo su recuento).
+struct GraphQLSearchResponse: Decodable {
+    struct DataPayload: Decodable {
+        struct Search: Decodable {
+            let issueCount: Int
+            let pageInfo: GraphQLPageInfo?
+            let nodes: [GraphQLPullRequest?]?
+
+            var connection: GraphQLConnection<GraphQLPullRequest> {
+                GraphQLConnection(totalCount: issueCount, pageInfo: pageInfo, nodes: nodes)
+            }
+        }
+        let search: Search?
+    }
+    let data: DataPayload?
+    let errors: [GraphQLErrorMessage]?
+
+    static func decode(_ data: Data) throws -> GraphQLSearchResponse {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Self.self, from: data)
+    }
+}
+
 extension PullRequestItem {
+    /// Fila de Aprobadas: nil si `login` nunca aprobó la PR.
+    static func approved(
+        pull: PullRequest,
+        repository: String,
+        login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment],
+        threads: [ReviewThreadInfo]
+    ) -> PullRequestItem? {
+        guard let approvalDate = latestRecentApproval(in: reviews, by: login, since: .distantPast) else {
+            return nil
+        }
+        return PullRequestItem(
+            pullRequest: pull,
+            repository: repository,
+            currentUserLogin: login,
+            hasMyActivity: false,
+            hasMyComments: hasComments(
+                by: login, reviews: reviews, issueComments: issueComments, inlineComments: inlineComments
+            ),
+            latestMyCommentUrl: latestCommentURL(
+                by: login, reviews: reviews, issueComments: issueComments, inlineComments: inlineComments
+            ),
+            myApprovalStatus: myApprovalStatus(in: reviews, by: login, currentHead: nil),
+            findings: PullRequestFindings.summarize(threads: threads, pullRequestAuthor: pull.user.login),
+            myComments: PullRequestFindings.summarizeMine(threads: threads, login: login),
+            approvalDate: approvalDate,
+            humanReviewCount: 0,
+            hasCurrentHeadReviewByMe: false,
+            changesRequestedOnCurrentHead: false,
+            hasFixesAfterReview: false,
+            hasOtherCurrentHeadApproval: false,
+            isReviewRequested: false
+        )
+    }
+
     /// Calcula los indicadores de una PR abierta a partir de su actividad.
     /// `threads` se usa solo si la PR va en Comentadas.
     static func open(
@@ -2735,32 +2763,50 @@ private struct GitHubClient: Sendable {
 
         // PR con más actividad de la que trae una página: se completan por REST.
         let total = items.count + incomplete.count
-        if !incomplete.isEmpty {
-            items += try await withThrowingTaskGroup(of: PullRequestItem.self, returning: [PullRequestItem].self) { group in
-                var nextIndex = 0
-                var loaded: [PullRequestItem] = []
-                func addNext() {
-                    guard nextIndex < incomplete.count else { return }
-                    let pull = incomplete[nextIndex]
-                    nextIndex += 1
-                    group.addTask {
-                        try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
-                    }
-                }
-                for _ in 0..<min(Self.maxConcurrentPulls, incomplete.count) { addNext() }
-                while let item = try await group.next() {
-                    loaded.append(item)
-                    await onProgress(total - incomplete.count + loaded.count, total)
-                    addNext()
-                }
-                return loaded
-            }
+        let alreadyLoaded = items.count
+        items += try await forEachConcurrently(incomplete, onEach: { done in
+            await onProgress(alreadyLoaded + done, total)
+        }) { pull in
+            try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
         }
         return (login, items.sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt })
     }
 
-    /// Consulta GraphQL de solo lectura: una página de PR abiertas con sus reviews,
-    /// comentarios, hilos (con `isResolved`) y el CI del último commit.
+    /// Lo que se pide de cada PR, abierta o aprobada: datos básicos, reviews,
+    /// comentarios e hilos (con `isResolved`).
+    static let activityFragment = """
+    fragment Activity on PullRequest {
+      number title state createdAt updatedAt url isDraft
+      author { login __typename }
+      labels(first: 100) { nodes { name } }
+      milestone { title }
+      reviews(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } state submittedAt body url commit { oid } }
+      }
+      comments(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { login __typename } url createdAt }
+      }
+      reviewThreads(first: 50) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved
+          comments(first: 20) {
+            totalCount
+            nodes {
+              databaseId url createdAt
+              author { login __typename }
+              replyTo { databaseId }
+            }
+          }
+        }
+      }
+    }
+    """
+
+    /// Consulta GraphQL de solo lectura: una página de PR abiertas con su
+    /// actividad, tamaño, conflictos, reviews solicitadas y el CI del último commit.
     static let openPullRequestsQuery = """
     query($owner: String!, $name: String!, $cursor: String) {
       repository(owner: $owner, name: $name) {
@@ -2769,39 +2815,33 @@ private struct GitHubClient: Sendable {
           totalCount
           pageInfo { hasNextPage endCursor }
           nodes {
-            number title state createdAt updatedAt url isDraft
+            ...Activity
             additions deletions changedFiles
             mergeable mergeStateStatus headRefOid
-            author { login __typename }
-            labels(first: 100) { nodes { name } }
-            milestone { title }
             reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
-            reviews(first: 100) {
-              pageInfo { hasNextPage endCursor }
-              nodes { author { login __typename } state submittedAt body url commit { oid } }
-            }
-            comments(first: 100) {
-              pageInfo { hasNextPage endCursor }
-              nodes { author { login __typename } url createdAt }
-            }
-            reviewThreads(first: 50) {
-              pageInfo { hasNextPage endCursor }
-              nodes {
-                isResolved
-                comments(first: 20) {
-                  totalCount
-                  nodes {
-                    databaseId url createdAt
-                    author { login __typename }
-                    replyTo { databaseId }
-                  }
-                }
-              }
-            }
             commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
           }
         }
       }
+    }
+    """ + activityFragment
+
+    /// Consulta GraphQL de solo lectura: una página de la búsqueda de PR
+    /// revisadas por mí (`ApprovalSearch.query`), con su actividad.
+    static let reviewedPullRequestsQuery = """
+    query($query: String!, $cursor: String) {
+      search(query: $query, type: ISSUE, first: \(pullRequestsPageSize), after: $cursor) {
+        issueCount
+        pageInfo { hasNextPage endCursor }
+        nodes { ... on PullRequest { ...Activity } }
+      }
+    }
+    """ + activityFragment
+
+    /// Solo el número de resultados de una búsqueda.
+    static let searchCountQuery = """
+    query($query: String!) {
+      search(query: $query, type: ISSUE, first: 1) { issueCount }
     }
     """
 
@@ -2836,14 +2876,42 @@ private struct GitHubClient: Sendable {
         return (connection, partialError)
     }
 
-    /// Completa por REST la actividad de una PR que no cupo en la consulta GraphQL.
-    private func loadActivity(
-        of pull: PullRequest,
+    /// Ejecuta `work` para cada PR, con `maxConcurrentPulls` a la vez.
+    /// `onEach` recibe cuántas van terminadas.
+    private func forEachConcurrently<T: Sendable>(
+        _ pulls: [PullRequest],
+        onEach: (Int) async -> Void = { _ in },
+        _ work: @escaping @Sendable (PullRequest) async throws -> T
+    ) async throws -> [T] {
+        guard !pulls.isEmpty else { return [] }
+        return try await withThrowingTaskGroup(of: T.self, returning: [T].self) { group in
+            var nextIndex = 0
+            var loaded: [T] = []
+            while nextIndex < min(Self.maxConcurrentPulls, pulls.count) {
+                let pull = pulls[nextIndex]
+                nextIndex += 1
+                group.addTask { try await work(pull) }
+            }
+            while let value = try await group.next() {
+                loaded.append(value)
+                await onEach(loaded.count)
+                if nextIndex < pulls.count {
+                    let pull = pulls[nextIndex]
+                    nextIndex += 1
+                    group.addTask { try await work(pull) }
+                }
+            }
+            return loaded
+        }
+    }
+
+    /// Actividad de una PR pedida por REST, para las que no cupieron en la consulta GraphQL.
+    private func restActivity(
+        of number: Int,
         owner: String,
-        repository: String,
-        login: String
-    ) async throws -> PullRequestItem {
-        let number = pull.number
+        repository: String
+    ) async throws -> (reviews: [GitHubReview], issueComments: [GitHubComment],
+                       inlineComments: [GitHubComment], threads: [ReviewThreadInfo]) {
         async let reviewsTask: [GitHubReview] = getAllPages(
             "/repos/\(owner)/\(repository)/pulls/\(number)/reviews?per_page=100"
         )
@@ -2857,10 +2925,21 @@ private struct GitHubClient: Sendable {
         let threads = try await reviewThreads(
             owner: owner, repository: repository, number: number, inlineComments: codeComments
         )
+        return (reviews, conversation, codeComments, threads)
+    }
+
+    /// Completa por REST una PR abierta que no cupo en la consulta GraphQL.
+    private func loadActivity(
+        of pull: PullRequest,
+        owner: String,
+        repository: String,
+        login: String
+    ) async throws -> PullRequestItem {
+        let activity = try await restActivity(of: pull.number, owner: owner, repository: repository)
         return PullRequestItem.open(
             pull: pull, repository: "\(owner)/\(repository)", login: login,
-            reviews: reviews, issueComments: conversation,
-            inlineComments: codeComments, threads: threads
+            reviews: activity.reviews, issueComments: activity.issueComments,
+            inlineComments: activity.inlineComments, threads: activity.threads
         )
     }
 
@@ -2880,24 +2959,6 @@ private struct GitHubClient: Sendable {
         } catch {
             return PullRequestFindings.threads(from: inlineComments)
         }
-    }
-
-    /// Hallazgos de los hilos de review de una PR aprobada.
-    private func loadFindings(
-        owner: String,
-        repository: String,
-        number: Int,
-        author: String,
-        login: String,
-        inlineComments: [GitHubComment]
-    ) async throws -> (findings: PullRequestFindings?, myComments: PullRequestFindings?) {
-        let threads = try await reviewThreads(
-            owner: owner, repository: repository, number: number, inlineComments: inlineComments
-        )
-        return (
-            PullRequestFindings.summarize(threads: threads, pullRequestAuthor: author),
-            PullRequestFindings.summarizeMine(threads: threads, login: login)
-        )
     }
 
     private func fetchReviewThreads(
@@ -2986,93 +3047,72 @@ private struct GitHubClient: Sendable {
         before: Date?
     ) async throws -> (items: [PullRequestItem], reviewedCount: Int) {
         let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: from, before: before)
-        var path: String? = ApprovalSearch.path(query: query, perPage: 100)
-        var found: [SearchIssue] = []
-        while let currentPath = path {
-            let (data, http) = try await send(currentPath)
-            found += try decode(SearchResult.self, from: data).items
-            path = nextPage(http)
-        }
-        guard !found.isEmpty else { return ([], 0) }
-        let items = try await withThrowingTaskGroup(of: PullRequestItem?.self, returning: [PullRequestItem].self) { group in
-            var nextIndex = 0
-            let initialBatch = min(Self.maxConcurrentPulls, found.count)
-            while nextIndex < initialBatch {
-                let issue = found[nextIndex]
-                nextIndex += 1
-                group.addTask {
-                    try await loadApprovedItem(issue, owner: owner, repository: repository, login: login)
-                }
-            }
-            var loaded: [PullRequestItem] = []
-            while let maybeItem = try await group.next() {
-                if let item = maybeItem { loaded.append(item) }
-                if nextIndex < found.count {
-                    let issue = found[nextIndex]
-                    nextIndex += 1
-                    group.addTask {
-                        try await loadApprovedItem(issue, owner: owner, repository: repository, login: login)
-                    }
-                }
-            }
-            return loaded
-        }
-        return (items, found.count)
-    }
+        let fullName = "\(owner)/\(repository)"
+        var found: [GraphQLPullRequest] = []
+        var cursor: String? = nil
+        repeat {
+            let page = try await searchPullRequests(query: query, cursor: cursor)
+            found += page.items
+            cursor = page.nextCursor(pageSize: Self.pullRequestsPageSize)
+        } while cursor != nil
 
-    private func loadApprovedItem(
-        _ issue: SearchIssue,
-        owner: String,
-        repository: String,
-        login: String
-    ) async throws -> PullRequestItem? {
-        let reviews: [GitHubReview] = try await getAllPages(
-            "/repos/\(owner)/\(repository)/pulls/\(issue.number)/reviews?per_page=100"
-        )
-        guard let approvalDate = PullRequestItem.latestRecentApproval(
-            in: reviews, by: login, since: .distantPast
-        ) else { return nil }
-        // Solo para las aprobadas: comentarios e hilos para las columnas de estado.
-        async let issueCommentsTask: [GitHubComment] = getAllPages(
-            "/repos/\(owner)/\(repository)/issues/\(issue.number)/comments?per_page=100"
-        )
-        async let inlineCommentsTask: [GitHubComment] = getAllPages(
-            "/repos/\(owner)/\(repository)/pulls/\(issue.number)/comments?per_page=100"
-        )
-        let (conversation, codeComments) = try await (issueCommentsTask, inlineCommentsTask)
-        let (findings, myComments) = try await loadFindings(
-            owner: owner, repository: repository, number: issue.number,
-            author: issue.user.login, login: login, inlineComments: codeComments
-        )
-        return PullRequestItem(
-            pullRequest: issue.pullRequest,
-            repository: "\(owner)/\(repository)",
-            currentUserLogin: login,
-            hasMyActivity: false,
-            hasMyComments: PullRequestItem.hasComments(
-                by: login, reviews: reviews, issueComments: conversation, inlineComments: codeComments
-            ),
-            latestMyCommentUrl: PullRequestItem.latestCommentURL(
-                by: login, reviews: reviews, issueComments: conversation, inlineComments: codeComments
-            ),
-            myApprovalStatus: PullRequestItem.myApprovalStatus(in: reviews, by: login, currentHead: nil),
-            findings: findings,
-            myComments: myComments,
-            approvalDate: approvalDate,
-            humanReviewCount: 0,
-            hasCurrentHeadReviewByMe: false,
-            changesRequestedOnCurrentHead: false,
-            hasFixesAfterReview: false,
-            hasOtherCurrentHeadApproval: false,
-            isReviewRequested: false
-        )
+        var items: [PullRequestItem] = []
+        var incomplete: [PullRequest] = []
+        for node in found {
+            if node.hasCompleteActivity {
+                if let item = PullRequestItem.approved(
+                    pull: node.pullRequest, repository: fullName, login: login,
+                    reviews: node.reviewList, issueComments: node.issueComments,
+                    inlineComments: node.inlineComments, threads: node.threads
+                ) {
+                    items.append(item)
+                }
+            } else {
+                incomplete.append(node.pullRequest)
+            }
+        }
+        // PR con más actividad de la que trae una página: se completan por REST.
+        items += try await forEachConcurrently(incomplete) { pull -> PullRequestItem? in
+            let activity = try await restActivity(of: pull.number, owner: owner, repository: repository)
+            return PullRequestItem.approved(
+                pull: pull, repository: fullName, login: login,
+                reviews: activity.reviews, issueComments: activity.issueComments,
+                inlineComments: activity.inlineComments, threads: activity.threads
+            )
+        }.compactMap { $0 }
+        return (items, found.count)
     }
 
     /// ¿Hay alguna PR revisada por `login` actualizada antes de `before`?
     func hasReviewedPulls(owner: String, repository: String, login: String, before: Date) async throws -> Bool {
         let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
-        let (data, _) = try await send(ApprovalSearch.path(query: query, perPage: 1))
-        return try decode(SearchResult.self, from: data).totalCount > 0
+        let page = try await search(Self.searchCountQuery, variables: ["query": query])
+        return (page.totalCount ?? 0) > 0
+    }
+
+    private func searchPullRequests(
+        query: String,
+        cursor: String?
+    ) async throws -> GraphQLConnection<GraphQLPullRequest> {
+        var variables: [String: Any] = ["query": query]
+        if let cursor { variables["cursor"] = cursor }
+        return try await search(Self.reviewedPullRequestsQuery, variables: variables)
+    }
+
+    private func search(
+        _ graphQLQuery: String,
+        variables: [String: Any]
+    ) async throws -> GraphQLConnection<GraphQLPullRequest> {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "query": graphQLQuery,
+            "variables": variables
+        ])
+        let (data, http) = try await postGraphQL(payload)
+        let response = try GraphQLSearchResponse.decode(data)
+        guard let search = response.data?.search else {
+            throw GitHubError.fromGraphQL(http, message: response.errors?.first?.message)
+        }
+        return search.connection
     }
 
     private func postGraphQL(_ body: Data) async throws -> (Data, HTTPURLResponse) {
