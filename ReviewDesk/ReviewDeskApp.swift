@@ -1293,7 +1293,6 @@ struct ReviewRules: Equatable {
     var ignoredAuthors: [String]
     var blockingLabels: [String]
     var blockingTitleTerms: [String]
-
     static func list(_ text: String) -> [String] {
         text.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
