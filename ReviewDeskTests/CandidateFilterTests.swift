@@ -387,6 +387,23 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(summary?.isAllResolved, false)
     }
 
+    func testFindingsAreLoadedForMyPullRequestsEvenBeforeIReply() {
+        func needs(_ item: PullRequestItem) -> Bool {
+            PullRequestItem.needsFindings(
+                for: item.pullRequest, login: item.currentUserLogin,
+                hasMyActivity: item.hasMyActivity, hasMyComments: item.hasMyComments,
+                myApprovalStatus: item.myApprovalStatus
+            )
+        }
+        XCTAssertTrue(needs(item(authorLogin: "MyUser")))
+        XCTAssertFalse(needs(item(state: "closed", authorLogin: "myuser")))
+        XCTAssertFalse(needs(item()))
+        XCTAssertTrue(needs(item(hasMyActivity: true)))
+        XCTAssertTrue(needs(item(hasMyComments: true)))
+        XCTAssertTrue(needs(item(myApprovalStatus: .lost)))
+        XCTAssertFalse(needs(item(state: "closed", hasMyActivity: true)))
+    }
+
     func testCustomRulesReplaceTheDefaultExclusions() {
         let rules = ReviewRules(ignoredAuthors: ["release-bot"], blockingLabels: ["needs-design"], blockingTitleTerms: ["[skip]"])
         XCTAssertTrue(item(authorLogin: "dependabot[bot]").with(rules: rules).isCandidate)

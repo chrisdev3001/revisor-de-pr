@@ -1995,6 +1995,19 @@ struct PullRequestItem: Identifiable {
         pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) == .orderedSame
     }
     var belongsInMine: Bool { pullRequest.state == "open" && isMine }
+    /// Los hilos se cargan para «Comentadas» y para «Mis PR»; en las mías hacen
+    /// falta aunque todavía no haya respondido a nadie.
+    static func needsFindings(
+        for pullRequest: PullRequest,
+        login: String,
+        hasMyActivity: Bool,
+        hasMyComments: Bool,
+        myApprovalStatus: MyApprovalStatus
+    ) -> Bool {
+        guard pullRequest.state == "open" else { return false }
+        let isMine = pullRequest.user.login.caseInsensitiveCompare(login) == .orderedSame
+        return isMine || hasMyActivity || hasMyComments || myApprovalStatus != .none
+    }
     var isOtherAuthorsOpenPullRequest: Bool {
         pullRequest.state == "open"
             && !isMine
@@ -2541,8 +2554,11 @@ private struct GitHubClient: Sendable {
             by: login,
             currentHead: currentHead
         )
-        let belongsInCommented = isOpen && (hasActivity || hasMyComments || myApprovalStatus != .none)
-        let (findings, myComments) = belongsInCommented
+        let needsFindings = PullRequestItem.needsFindings(
+            for: pull, login: login,
+            hasMyActivity: hasActivity, hasMyComments: hasMyComments, myApprovalStatus: myApprovalStatus
+        )
+        let (findings, myComments) = needsFindings
             ? try await loadFindings(
                 owner: owner, repository: repository, number: number,
                 author: pull.user.login, login: login, inlineComments: codeComments
