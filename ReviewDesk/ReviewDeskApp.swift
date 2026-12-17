@@ -178,7 +178,8 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true
+                                            showsApproveButton: item.findings?.isAllResolved == true,
+                                            showsActionColumn: true
                                         )
                                     }
                                 } header: {
@@ -197,7 +198,8 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true
+                                            showsApproveButton: item.findings?.isAllResolved == true,
+                                            showsActionColumn: true
                                         )
                                     }
                                 } header: {
@@ -224,6 +226,7 @@ struct ReviewDeskView: View {
                                 // En «Comentadas» solo con todos los minors corregidos.
                                 // Una PR propia no se puede aprobar.
                                 showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
+                                showsActionColumn: !isMine,
                                 highlightsVisited: isCandidates
                             )
                         }
@@ -731,6 +734,8 @@ private struct PullRequestRow: View {
     /// En «Aprobadas», la fecha de aprobación mientras se ordene por ella.
     var showsApprovalDate: Bool = false
     var showsApproveButton: Bool = false
+    /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
+    var showsActionColumn: Bool = false
     var highlightsVisited: Bool = false
 
     private var isVisited: Bool {
@@ -909,7 +914,7 @@ private struct PullRequestRow: View {
                     }
             }
 
-            if showsApproveButton {
+            if showsActionColumn {
                 Button {
                     model.markVisited(item.pullRequest.htmlUrl)
                     NSWorkspace.shared.open(
@@ -922,11 +927,14 @@ private struct PullRequestRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(item.hasConflicts)
+                .disabled(item.hasConflicts || !showsApproveButton)
                 .frame(width: 88, alignment: .center)
                 .help(item.hasConflicts
                     ? "No se puede aprobar: la PR tiene conflictos con la rama base"
                     : "Abrir «Submit review» de esta PR en GitHub")
+                .opacity(showsApproveButton ? 1 : 0)
+                .allowsHitTesting(showsApproveButton)
+                .accessibilityHidden(!showsApproveButton)
             }
         }
         .padding(.vertical, 4)
