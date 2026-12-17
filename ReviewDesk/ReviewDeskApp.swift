@@ -70,9 +70,14 @@ struct ReviewDeskView: View {
             }
             .safeAreaInset(edge: .top) {
                 if let error = model.errorMessage, !model.pullRequests.isEmpty {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let details = model.errorDetails {
+                            ErrorDetailsButton(details: details)
+                        }
+                    }
                         .padding(8)
                         .background(.yellow.opacity(0.15))
                 }
@@ -234,6 +239,40 @@ struct ReviewDeskView: View {
     }
 }
 
+/// Abre el detalle técnico de un error, con opción de copiarlo para depurar.
+private struct ErrorDetailsButton: View {
+    let details: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button("Mostrar detalles") { isPresented = true }
+            .controlSize(.small)
+            .sheet(isPresented: $isPresented) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Detalles del error")
+                        .font(.headline)
+                    ScrollView {
+                        Text(details)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack {
+                        Button("Copiar") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(details, forType: .string)
+                        }
+                        Spacer()
+                        Button("Cerrar") { isPresented = false }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                }
+                .padding(20)
+                .frame(width: 620, height: 420)
+            }
+    }
+}
+
 /// Oscurece la lista mientras se refresca, con un spinner grande en el centro.
 private struct RefreshingOverlay: View {
     var body: some View {
@@ -341,7 +380,12 @@ private struct ApprovedList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
-                Button("Reintentar") { model.requestOlderApprovals() }
+                HStack {
+                    Button("Reintentar") { model.requestOlderApprovals() }
+                    if let details = model.approvalsErrorDetails {
+                        ErrorDetailsButton(details: details)
+                    }
+                }
             }
             .padding(.vertical, 4)
         } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved && !model.isLoadingOlderApprovals {
@@ -1008,6 +1052,9 @@ private struct ConnectionForm: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let details = model.errorDetails {
+                    ErrorDetailsButton(details: details)
+                }
             } else if let notice = model.notice {
                 Text(notice)
                     .font(.caption)
@@ -1167,7 +1214,10 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var progress: (done: Int, total: Int)?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { errorDetails = nil }
+    }
+    @Published private(set) var errorDetails: String?
     @Published private(set) var notice: String?
     @Published var candidateFilter = CandidateFilter()
     @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
@@ -1184,7 +1234,10 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var approvalsLoadedSince: Date?
     @Published private(set) var isLoadingOlderApprovals = false
     @Published private(set) var hasMoreApprovals = true
-    @Published private(set) var approvalsError: String?
+    @Published private(set) var approvalsError: String? {
+        didSet { approvalsErrorDetails = nil }
+    }
+    @Published private(set) var approvalsErrorDetails: String?
     private var login: String?
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
     private var approvalsGeneration = 0
@@ -1265,6 +1318,7 @@ final class ReviewDeskModel: ObservableObject {
         } catch {
             isVerifying = false
             errorMessage = error.localizedDescription
+            errorDetails = ErrorReport.details(for: error)
             return false
         }
         do {
@@ -1417,6 +1471,7 @@ final class ReviewDeskModel: ObservableObject {
             guard generation == approvalsGeneration else { return }
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             approvalsError = error.localizedDescription
+            approvalsErrorDetails = ErrorReport.details(for: error)
         }
     }
 
@@ -1495,6 +1550,7 @@ final class ReviewDeskModel: ObservableObject {
         } catch {
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             errorMessage = error.localizedDescription
+            errorDetails = ErrorReport.details(for: error)
             phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
         }
     }
@@ -2411,13 +2467,6 @@ private struct GitHubClient: Sendable {
     let baseURL: URL
     private static let maxConcurrentPulls = 6
 
-    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(type, from: data)
-    }
-
     func currentUser() async throws -> GitHubUser {
         try await get("/user")
     }
@@ -2740,7 +2789,7 @@ private struct GitHubClient: Sendable {
         var found: [SearchIssue] = []
         while let currentPath = path {
             let (data, http) = try await send(currentPath)
-            found += try decode(SearchResult.self, from: data).items
+            found += try GitHubResponse.decode(SearchResult.self, from: data, http: http).items
             path = nextPage(http)
         }
         guard !found.isEmpty else { return ([], 0) }
@@ -2821,8 +2870,8 @@ private struct GitHubClient: Sendable {
     /// ¿Hay alguna PR revisada por `login` actualizada antes de `before`?
     func hasReviewedPulls(owner: String, repository: String, login: String, before: Date) async throws -> Bool {
         let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
-        let (data, _) = try await send(ApprovalSearch.path(query: query, perPage: 1))
-        return try decode(SearchResult.self, from: data).totalCount > 0
+        let (data, http) = try await send(ApprovalSearch.path(query: query, perPage: 1))
+        return try GitHubResponse.decode(SearchResult.self, from: data, http: http).totalCount > 0
     }
 
     private func postGraphQL(_ body: Data) async throws -> (Data, HTTPURLResponse) {
@@ -2858,8 +2907,8 @@ private struct GitHubClient: Sendable {
     }
 
     private func get<T: Decodable>(_ path: String) async throws -> T {
-        let (data, _) = try await send(path)
-        return try decode(T.self, from: data)
+        let (data, http) = try await send(path)
+        return try GitHubResponse.decode(T.self, from: data, http: http)
     }
 
     private func getAllPages<T: Decodable>(_ path: String) async throws -> [T] {
@@ -2875,7 +2924,7 @@ private struct GitHubClient: Sendable {
 
     private func getPage<T: Decodable>(_ path: String) async throws -> ([T], String?) {
         let (data, http) = try await send(path)
-        return (try decode([T].self, from: data), nextPage(http))
+        return (try GitHubResponse.decode([T].self, from: data, http: http), nextPage(http))
     }
 
     private func nextPage(_ http: HTTPURLResponse) -> String? {
@@ -2883,6 +2932,83 @@ private struct GitHubClient: Sendable {
         return links.first { $0.contains("rel=\"next\"") }
             .flatMap { $0.firstMatch(of: /<([^>]+)>/)?.1 }
             .map(String.init)
+    }
+}
+
+enum GitHubResponse {
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data, http: HTTPURLResponse) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(type, from: data)
+        } catch let error as DecodingError {
+            throw ResponseDecodingError(
+                underlying: error,
+                type: String(describing: type),
+                url: http.url,
+                statusCode: http.statusCode,
+                contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                body: data
+            )
+        }
+    }
+}
+
+/// Una respuesta de GitHub que no se pudo decodificar, con lo necesario para depurarla.
+struct ResponseDecodingError: LocalizedError {
+    let underlying: DecodingError
+    let type: String
+    let url: URL?
+    let statusCode: Int
+    let contentType: String?
+    let body: Data
+
+    private static let maxBodyBytes = 2000
+
+    var errorDescription: String? {
+        "No se han podido leer los datos de GitHub porque la respuesta no tiene el formato esperado."
+    }
+
+    var details: String {
+        let (problem, context): (String, DecodingError.Context?) = switch underlying {
+        case .keyNotFound(let key, let context): ("Falta la clave «\(key.stringValue)»", context)
+        case .valueNotFound(let type, let context): ("Valor nulo o ausente donde se esperaba \(type)", context)
+        case .typeMismatch(let type, let context): ("El tipo no coincide: se esperaba \(type)", context)
+        case .dataCorrupted(let context): ("Datos corruptos o JSON inválido", context)
+        @unknown default: ("\(underlying)", nil)
+        }
+        let path = context?.codingPath
+            .map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }
+            .joined(separator: ".") ?? ""
+        var lines = [
+            "Petición: GET \(url?.absoluteString ?? "desconocida")",
+            "Respuesta: HTTP \(statusCode) · \(contentType ?? "sin Content-Type") · \(body.count) bytes",
+            "Tipo esperado: \(type)",
+            "Problema: \(problem)",
+            "Campo: \(path.isEmpty ? "(raíz)" : path)"
+        ]
+        if let description = context?.debugDescription {
+            lines.append("Descripción: \(description)")
+        }
+        if let cause = context?.underlyingError {
+            lines.append("Causa: \(cause)")
+        }
+        let truncated = body.count > Self.maxBodyBytes ? " (primeros \(Self.maxBodyBytes) bytes)" : ""
+        lines.append("\nCuerpo\(truncated):\n\(String(decoding: body.prefix(Self.maxBodyBytes), as: UTF8.self))")
+        return lines.joined(separator: "\n")
+    }
+}
+
+enum ErrorReport {
+    static func details(for error: Error) -> String {
+        if let error = error as? ResponseDecodingError { return error.details }
+        let nsError = error as NSError
+        var lines = [error.localizedDescription, "", "\(nsError.domain) (código \(nsError.code))"]
+        if let url = (error as? URLError)?.failingURL {
+            lines.append("URL: \(url.absoluteString)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
