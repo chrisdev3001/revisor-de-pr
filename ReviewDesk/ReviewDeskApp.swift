@@ -69,7 +69,16 @@ struct ReviewDeskView: View {
                 sectionContent
             }
             .safeAreaInset(edge: .top) {
-                if let error = model.errorMessage, !model.pullRequests.isEmpty {
+                if model.isLoadingMorePullRequests && selection != .approved {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(model.progressText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(6)
+                } else if let error = model.errorMessage, !model.pullRequests.isEmpty {
                     HStack(spacing: 8) {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.caption)
@@ -215,11 +224,6 @@ struct ReviewDeskView: View {
                                 }
                             }
                         }
-                        .overlay {
-                            if model.isLoading {
-                                RefreshingOverlay()
-                            }
-                        }
                     } else {
                         List(items) { item in
                             PullRequestRow(
@@ -232,11 +236,6 @@ struct ReviewDeskView: View {
                                 showsActionColumn: !isMine,
                                 highlightsVisited: isCandidates
                             )
-                        }
-                        .overlay {
-                            if model.isLoading {
-                                RefreshingOverlay()
-                            }
                         }
                     }
                 }
@@ -321,7 +320,7 @@ enum ReviewSection: String, CaseIterable, Identifiable {
 }
 
 /// «Aprobadas»: un apartado por mes, del más reciente al más antiguo. No se pide
-/// nada hasta abrir la pestaña: la fila final carga 20 PR al hacerse visible,
+/// nada hasta abrir la pestaña: la fila final carga 10 PR al hacerse visible,
 /// tanto la primera vez como al llegar al final (scroll infinito).
 private struct ApprovedList: View {
     @EnvironmentObject private var model: ReviewDeskModel
@@ -395,7 +394,7 @@ private struct ApprovedList: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Button("Cargar 20 más") { model.requestMoreApprovals() }
+                Button("Cargar 10 más") { model.requestMoreApprovals() }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
@@ -1304,6 +1303,8 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var phase: AppPhase = .starting
     @Published private(set) var pullRequests: [PullRequestItem] = []
     @Published private(set) var isLoading = false
+    /// Ya se ha pintado algún lote de PR abiertas y se siguen pidiendo los demás.
+    @Published private(set) var isLoadingMorePullRequests = false
     @Published private(set) var isVerifying = false
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
@@ -1603,6 +1604,7 @@ final class ReviewDeskModel: ObservableObject {
         progress = nil
         defer {
             isLoading = false
+            isLoadingMorePullRequests = false
             progress = nil
         }
         let settings: ConnectionSettings
@@ -1629,7 +1631,9 @@ final class ReviewDeskModel: ObservableObject {
             let result = try await client.load(
                 owner: settings.owner,
                 repository: settings.repository,
-                onProgress: { [weak self] done, total in self?.progress = (done, total) }
+                onPage: { [weak self] loaded, total in
+                    self?.show(partial: loaded, total: total, repository: configuredRepository)
+                }
             )
             // Aprobadas no se pide aquí: se carga al abrir su pestaña.
             resetApprovals()
@@ -1646,6 +1650,20 @@ final class ReviewDeskModel: ObservableObject {
             errorDetails = ErrorReport.details(for: error)
             phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
         }
+    }
+
+    /// Pinta los lotes recibidos sin esperar al resto. Al actualizar, las PR que
+    /// ya estaban se conservan hasta que la carga termina.
+    private func show(partial items: [PullRequestItem], total: Int, repository: String) {
+        progress = (items.count, total)
+        guard !items.isEmpty else { return }
+        let rules = ReviewRules.load()
+        let received = Set(items.map(\.id))
+        pullRequests = (pullRequests.filter { !received.contains($0.id) } + items.map { $0.with(rules: rules) })
+            .sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt }
+        loadedRepository = repository
+        isLoadingMorePullRequests = true
+        phase = .ready
     }
 
     private func reconcileCandidateFilter() {
@@ -2429,7 +2447,7 @@ struct GitHubComment: Decodable {
 /// Búsqueda de PR revisadas por mí, de la actualizada más recientemente a la
 /// más antigua, en páginas de `pageSize`.
 enum ApprovalSearch {
-    static let pageSize = 20
+    static let pageSize = 10
 
     /// Hasta dónde ha llegado la búsqueda. Pagina por fecha de actualización y
     /// no por número de página, así no la corta el tope de 1000 resultados.
@@ -2883,13 +2901,37 @@ private struct GraphQLReviewThreadsResponse: Decodable {
     let errors: [GraphQLErrorMessage]?
 }
 
+/// GitHub corta con un 502 o un 504 las consultas GraphQL que tardan demasiado:
+/// la misma página se reintenta pidiendo menos PR.
+enum GraphQLPageSize {
+    static let fallbacks = [5]
+
+    /// Devuelve el resultado y el tamaño con el que funcionó, para seguir con él.
+    static func retryingOnTimeout<T>(
+        startingAt size: Int,
+        _ request: (Int) async throws -> T
+    ) async throws -> (T, Int) {
+        var size = size
+        while true {
+            do {
+                return (try await request(size), size)
+            } catch GitHubError.server(let details) where [502, 504].contains(details.statusCode) {
+                guard let smaller = fallbacks.first(where: { $0 < size }) else {
+                    throw GitHubError.server(details)
+                }
+                size = smaller
+            }
+        }
+    }
+}
+
 private struct GitHubClient: Sendable {
     let token: String
     let baseURL: URL
     private static let maxConcurrentPulls = 6
     /// PR por consulta GraphQL. Mientras una página llegue llena se pide la
     /// siguiente; una página con menos (o vacía) indica que no hay más.
-    static let pullRequestsPageSize = 50
+    static let pullRequestsPageSize = 10
 
     func currentUser() async throws -> GitHubUser {
         try await get("/user")
@@ -2898,16 +2940,20 @@ private struct GitHubClient: Sendable {
     func load(
         owner: String,
         repository: String,
-        onProgress: @MainActor (Int, Int) -> Void = { _, _ in }
+        onPage: @MainActor ([PullRequestItem], Int) -> Void = { _, _ in }
     ) async throws -> (login: String, items: [PullRequestItem]) {
         let login = try await currentUser().login
         let fullName = "\(owner)/\(repository)"
         // Solo PR abiertas: las aprobadas (también cerradas) se cargan aparte, mes a mes.
         var items: [PullRequestItem] = []
-        var incomplete: [PullRequest] = []
         var cursor: String? = nil
+        var pageSize = Self.pullRequestsPageSize
         repeat {
-            let page = try await fetchOpenPullRequests(owner: owner, repository: repository, cursor: cursor)
+            let page: (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?)
+            (page, pageSize) = try await GraphQLPageSize.retryingOnTimeout(startingAt: pageSize) { size in
+                try await fetchOpenPullRequests(owner: owner, repository: repository, cursor: cursor, pageSize: size)
+            }
+            var incomplete: [PullRequest] = []
             for node in page.connection.items {
                 var pull = node.pullRequest
                 if pull.ciStatus == nil, let partialError = page.partialError {
@@ -2923,19 +2969,13 @@ private struct GitHubClient: Sendable {
                     incomplete.append(pull)
                 }
             }
-            let total = max(page.connection.totalCount ?? 0, items.count + incomplete.count)
-            await onProgress(items.count, total)
-            cursor = page.connection.nextCursor(pageSize: Self.pullRequestsPageSize)
+            // PR con más actividad de la que trae la consulta: se completan por REST.
+            items += try await forEachConcurrently(incomplete) { pull in
+                try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
+            }
+            await onPage(items, max(page.connection.totalCount ?? 0, items.count))
+            cursor = page.connection.nextCursor(pageSize: pageSize)
         } while cursor != nil
-
-        // PR con más actividad de la que trae una página: se completan por REST.
-        let total = items.count + incomplete.count
-        let alreadyLoaded = items.count
-        items += try await forEachConcurrently(incomplete, onEach: { done in
-            await onProgress(alreadyLoaded + done, total)
-        }) { pull in
-            try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
-        }
         return (login, items.sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt })
     }
 
@@ -2974,10 +3014,10 @@ private struct GitHubClient: Sendable {
 
     /// Consulta GraphQL de solo lectura: una página de PR abiertas con su
     /// actividad, tamaño, conflictos, reviews solicitadas y el CI del último commit.
-    static let openPullRequestsQuery = """
+    static func openPullRequestsQuery(pageSize: Int) -> String { """
     query($owner: String!, $name: String!, $cursor: String) {
       repository(owner: $owner, name: $name) {
-        pullRequests(states: OPEN, first: \(pullRequestsPageSize), after: $cursor,
+        pullRequests(states: OPEN, first: \(pageSize), after: $cursor,
                      orderBy: {field: CREATED_AT, direction: ASC}) {
           totalCount
           pageInfo { hasNextPage endCursor }
@@ -2991,29 +3031,30 @@ private struct GitHubClient: Sendable {
         }
       }
     }
-    """ + activityFragment
+    """ + activityFragment }
 
-    /// Consulta GraphQL de solo lectura: una página de `ApprovalSearch.pageSize`
+    /// Consulta GraphQL de solo lectura: una página de `pageSize`
     /// PR de la búsqueda de revisadas por mí (`ApprovalSearch.query`), con su
     /// actividad. Se pagina con `updated:<` en la búsqueda, no con cursor.
-    static let reviewedPullRequestsQuery = """
+    static func reviewedPullRequestsQuery(pageSize: Int) -> String { """
     query($query: String!) {
-      search(query: $query, type: ISSUE, first: \(ApprovalSearch.pageSize)) {
+      search(query: $query, type: ISSUE, first: \(pageSize)) {
         issueCount
         nodes { ... on PullRequest { ...Activity } }
       }
     }
-    """ + activityFragment
+    """ + activityFragment }
 
     private func fetchOpenPullRequests(
         owner: String,
         repository: String,
-        cursor: String?
+        cursor: String?,
+        pageSize: Int
     ) async throws -> (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?) {
         var variables: [String: Any] = ["owner": owner, "name": repository]
         if let cursor { variables["cursor"] = cursor }
         let payload = try JSONSerialization.data(withJSONObject: [
-            "query": Self.openPullRequestsQuery,
+            "query": Self.openPullRequestsQuery(pageSize: pageSize),
             "variables": variables
         ])
         let (data, http) = try await postGraphQL(payload)
@@ -3207,7 +3248,9 @@ private struct GitHubClient: Sendable {
     ) async throws -> (items: [PullRequestItem], found: [(number: Int, updatedAt: Date)], totalCount: Int) {
         let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, before: before)
         let fullName = "\(owner)/\(repository)"
-        let page = try await search(Self.reviewedPullRequestsQuery, variables: ["query": query])
+        let (page, _) = try await GraphQLPageSize.retryingOnTimeout(startingAt: ApprovalSearch.pageSize) { size in
+            try await search(Self.reviewedPullRequestsQuery(pageSize: size), variables: ["query": query])
+        }
 
         var items: [PullRequestItem] = []
         var incomplete: [PullRequest] = []

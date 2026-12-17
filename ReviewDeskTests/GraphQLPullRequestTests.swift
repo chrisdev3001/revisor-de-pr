@@ -326,3 +326,44 @@ final class GraphQLPullRequestTests: XCTestCase {
     }
     """#
 }
+
+final class GraphQLPageSizeTests: XCTestCase {
+    private func failing(with status: Int, above limit: Int, sizes: inout [Int], size: Int) throws -> Int {
+        sizes.append(size)
+        if size > limit { throw GitHubError.server(GitHubErrorDetails(statusCode: status)) }
+        return size
+    }
+
+    func testRetriesWithSmallerPagesOnGatewayTimeout() async throws {
+        var sizes: [Int] = []
+        let (_, used) = try await GraphQLPageSize.retryingOnTimeout(startingAt: 10) {
+            try failing(with: 504, above: 5, sizes: &sizes, size: $0)
+        }
+        XCTAssertEqual(sizes, [10, 5])
+        XCTAssertEqual(used, 5)
+    }
+
+    func testGivesUpWhenTheSmallestPageAlsoTimesOut() async {
+        var sizes: [Int] = []
+        do {
+            _ = try await GraphQLPageSize.retryingOnTimeout(startingAt: 10) {
+                try failing(with: 502, above: 0, sizes: &sizes, size: $0)
+            }
+            XCTFail("Debía fallar")
+        } catch {
+            XCTAssertEqual(sizes, [10, 5])
+        }
+    }
+
+    func testOtherErrorsAreNotRetried() async {
+        var sizes: [Int] = []
+        do {
+            _ = try await GraphQLPageSize.retryingOnTimeout(startingAt: 10) {
+                try failing(with: 500, above: 0, sizes: &sizes, size: $0)
+            }
+            XCTFail("Debía fallar")
+        } catch {
+            XCTAssertEqual(sizes, [10])
+        }
+    }
+}
