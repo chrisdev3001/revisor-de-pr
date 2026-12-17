@@ -66,6 +66,18 @@ final class GraphQLPullRequestTests: XCTestCase {
         XCTAssertNil(node.pullRequest.ciStatus)
     }
 
+    func testAnotherPageIsRequestedOnlyWhileThePagesArriveFull() throws {
+        func page(_ count: Int) throws -> GraphQLConnection<GraphQLPullRequest.Name> {
+            let nodes = Array(repeating: #"{"name":"x"}"#, count: count).joined(separator: ",")
+            let json = #"{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":["# + nodes + "]}"
+            return try JSONDecoder().decode(GraphQLConnection<GraphQLPullRequest.Name>.self, from: Data(json.utf8))
+        }
+
+        XCTAssertEqual(try page(50).nextCursor(pageSize: 50), "c1")
+        XCTAssertNil(try page(49).nextCursor(pageSize: 50))
+        XCTAssertNil(try page(0).nextCursor(pageSize: 50))
+    }
+
     func testStatusCheckRollupMapsToCIStatusAndNeverInventsSuccess() {
         XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "SUCCESS"), .success)
         XCTAssertEqual(GraphQLPullRequest.ciStatus(rollupState: "FAILURE"), .failure)

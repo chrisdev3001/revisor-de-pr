@@ -9,28 +9,28 @@ Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 - [ ] **Un solo repo a la vez.** Casi todas las demás cubren varios repos u organizaciones.
 - [ ] **No avisa.** No tiene barra de menús ni notificaciones, así que hay que abrirla. Las apps de barra de menús ganan en esto. Una opción: un ícono en la barra de menús con el número de candidatos.
 - [x] **El CI puede quedar incompleto.** Resuelto con `statusCheckRollup` (opción 1 de rendimiento), que junta commit statuses y check runs.
-- [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 25 PR (opción 1 de «Rendimiento»). Las Aprobadas siguen usando REST por PR.
+- [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 50 PR (opción 1 de «Rendimiento»). Las Aprobadas siguen usando REST por PR.
 - [ ] **Cuesta distribuirla.** Está firmada ad hoc y no está notarizada, así que otra persona no puede instalarla sin fricción. Hace falta firma Developer ID y notarización.
 
 ## Rendimiento
 
 De más a menos impacto:
 
-1. [x] **Pedir todo en una sola consulta GraphQL por lote de PR.** Hecho. Las PR abiertas se piden con una consulta GraphQL de solo lectura por cada 25 PR (`openPullRequestsQuery`). Trae en una sola respuesta:
+1. [x] **Pedir todo en una sola consulta GraphQL por lote de PR.** Hecho. Las PR abiertas se piden con una consulta GraphQL de solo lectura por cada 50 PR (`openPullRequestsQuery`). Trae en una sola respuesta:
    - Detalle: `isDraft`, `mergeable` y `mergeStateStatus`, labels, milestone, reviews solicitadas y `headRefOid`.
    - Las reviews con autor, estado, `commit.oid` y fecha.
    - Los comentarios y los `reviewThreads` con `isResolved`.
    - `statusCheckRollup` del último commit, que junta commit statuses **y check runs**.
 
-   Con 200 PR abiertas se pasa de más de 1.000 peticiones a unas 8. Detalles:
-   - Lotes de 25 y no de 50, para no arriesgar que GitHub corte la consulta por tiempo (`pullRequestsPageSize`).
+   Con 200 PR abiertas se pasa de más de 1.000 peticiones a unas 4 o 5. Detalles:
+   - Lotes de 50 (`pullRequestsPageSize`). Mientras una página llega con 50 PR se pide la siguiente; una página con menos, o vacía, indica que no hay más.
    - Las PR con más reviews, comentarios o hilos de los que caben en la consulta se completan por REST (`loadActivity`).
    - La lógica de cada PR quedó en `PullRequestItem.open`, con las mismas reglas de antes. `GraphQLPullRequestTests` cubre el decoding y el mapeo.
    - El token fine-grained necesita ahora también **Checks: Read** (ver el README).
 
    Pendiente:
    - [ ] Probarlo contra un repo real: los tests usan una respuesta de ejemplo escrita a mano.
-   - [ ] Si va bien, probar a subir `pullRequestsPageSize` a 50.
+   - [ ] Si GitHub corta la consulta por tiempo en repos grandes, bajar `pullRequestsPageSize`.
    - [ ] Pasar también las **Aprobadas** a GraphQL: hoy piden por REST las reviews, los comentarios y los hilos de cada PR aprobada.
 
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.

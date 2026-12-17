@@ -2362,6 +2362,13 @@ struct GraphQLConnection<Node: Decodable>: Decodable {
 
     var items: [Node] { (nodes ?? []).compactMap { $0 } }
     var hasMore: Bool { pageInfo?.hasNextPage ?? false }
+
+    /// Cursor de la página siguiente, solo si esta llegó llena: una página con
+    /// menos elementos (o vacía) indica que ya no hay más.
+    func nextCursor(pageSize: Int) -> String? {
+        guard (nodes ?? []).count >= pageSize else { return nil }
+        return pageInfo?.endCursor
+    }
 }
 
 /// Autor GraphQL. Los bots llegan sin el sufijo «[bot]» que usa REST; se
@@ -2678,8 +2685,9 @@ private struct GitHubClient: Sendable {
     let token: String
     let baseURL: URL
     private static let maxConcurrentPulls = 6
-    /// PR por consulta GraphQL: más grande arriesga que GitHub corte la consulta por tiempo.
-    static let pullRequestsPageSize = 25
+    /// PR por consulta GraphQL. Mientras una página llegue llena se pide la
+    /// siguiente; una página con menos (o vacía) indica que no hay más.
+    static let pullRequestsPageSize = 50
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         let decoder = JSONDecoder()
@@ -2722,7 +2730,7 @@ private struct GitHubClient: Sendable {
             }
             let total = max(page.connection.totalCount ?? 0, items.count + incomplete.count)
             await onProgress(items.count, total)
-            cursor = page.connection.hasMore ? page.connection.pageInfo?.endCursor : nil
+            cursor = page.connection.nextCursor(pageSize: Self.pullRequestsPageSize)
         } while cursor != nil
 
         // PR con más actividad de la que trae una página: se completan por REST.
