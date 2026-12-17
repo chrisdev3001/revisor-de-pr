@@ -58,13 +58,32 @@ Los archivos nuevos deben añadirse también a `project.pbxproj`.
 
 ## Token y permisos
 
-Token fine-grained (`github_pat_`) para el propietario y repositorio configurados:
-**Pull requests: Read**, **Commit statuses: Read**, **Checks: Read** y **Metadata: Read** (este
-último lo incluye GitHub). Con un PAT clásico basta el scope `repo` en
-repositorios privados, pero **no es de solo lectura**; la app solo lee, aun así.
+Usa un token **fine-grained** (`github_pat_`). Créalo en GitHub › Settings ›
+Developer settings › Personal access tokens › Fine-grained tokens:
+
+- **Resource owner**: el propietario del repositorio configurado (tu usuario o la
+  organización).
+- **Repository access**: *Only select repositories*, con el repositorio
+  configurado.
+- **Repository permissions**, todos en **Read-only**:
+
+  | Permiso | Para qué lo usa la app |
+  | --- | --- |
+  | **Pull requests** | PR abiertas, reviews, comentarios e hilos, y la búsqueda de Aprobadas |
+  | **Checks** | Check runs del CI (p. ej. GitHub Actions) |
+  | **Commit statuses** | Commit statuses del CI |
+  | **Metadata** | Obligatorio; GitHub lo añade solo |
+
+Ningún otro permiso hace falta, y ninguno debe ser de escritura. El CI sale de
+`statusCheckRollup`, que junta check runs y commit statuses: si falta **Checks**
+o **Commit statuses**, el CI puede quedar «sin confirmar».
+
 Si la organización usa SSO, pulsa **Configure SSO → Authorize** junto al token o
-GitHub responderá 403. El CI sale de `statusCheckRollup`, que junta commit
-statuses y check runs; si falta algún permiso, queda «sin confirmar».
+GitHub responderá 403. Algunas organizaciones también deben aprobar los tokens
+fine-grained antes de que funcionen.
+
+Con un PAT clásico basta el scope `repo` en repositorios privados (ninguno en
+públicos), pero **no es de solo lectura**; la app solo lee, aun así.
 
 Sin token, o si GitHub lo rechaza (401), se muestra la pantalla de conexión. Un
 token nuevo se valida con `GET /user` antes de guardarlo. Eliminarlo de la app
