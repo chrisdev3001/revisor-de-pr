@@ -29,8 +29,6 @@ De más a menos impacto:
    - El token fine-grained necesita ahora también **Checks: Read** (ver el README).
 
    Pendiente:
-   - [ ] Probarlo contra un repo real: los tests usan una respuesta de ejemplo escrita a mano.
-   - [ ] Si GitHub corta la consulta por tiempo en repos grandes, bajar `pullRequestsPageSize`.
    - [x] Pasar también las **Aprobadas** a GraphQL. La búsqueda `search` trae, con el mismo fragmento `Activity`, las reviews, los comentarios y los hilos de cada PR. Se piden de 10 en 10 al abrir la pestaña y al llegar al final, paginando con `updated:<` en la búsqueda. Antes era una búsqueda REST más 3 o 4 peticiones por PR aprobada.
 
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
