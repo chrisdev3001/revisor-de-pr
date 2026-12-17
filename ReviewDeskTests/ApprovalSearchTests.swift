@@ -70,6 +70,25 @@ final class PullRequestReviewURLTests: XCTestCase {
     }
 }
 
+final class ReviewRequestMessageTests: XCTestCase {
+    private let urls = [
+        URL(string: "https://github.com/acme/project/pull/1")!,
+        URL(string: "https://github.com/acme/project/pull/2")!
+    ]
+    private let links = "https://github.com/acme/project/pull/1\nhttps://github.com/acme/project/pull/2"
+
+    func testPlaceholderIsReplacedByOneLinkPerLine() {
+        XCTAssertEqual(
+            ReviewRequestMessage.text(template: "Hola\n{{prs}}\nGracias", urls: urls),
+            "Hola\n\(links)\nGracias"
+        )
+    }
+
+    func testLinksAreAppendedWhenTheTemplateHasNoPlaceholder() {
+        XCTAssertEqual(ReviewRequestMessage.text(template: "Hola", urls: urls), "Hola\n\n\(links)")
+    }
+}
+
 final class ConfigurationTests: XCTestCase {
     func testAPIBaseURLRequiresHTTPSAndDropsTrailingSlash() {
         XCTAssertEqual(GitHubAPI.baseURL(from: " https://api.github.com/ ")?.absoluteString, "https://api.github.com")
