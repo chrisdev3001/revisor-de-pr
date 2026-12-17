@@ -320,8 +320,9 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// «Aprobadas»: un apartado por mes, del actual hacia atrás. La fila final
-/// carga el mes anterior al hacerse visible (scroll infinito).
+/// «Aprobadas»: un apartado por mes, del más reciente al más antiguo. No se pide
+/// nada hasta abrir la pestaña: la fila final carga 20 PR al hacerse visible,
+/// tanto la primera vez como al llegar al final (scroll infinito).
 private struct ApprovedList: View {
     @EnvironmentObject private var model: ReviewDeskModel
 
@@ -348,28 +349,18 @@ private struct ApprovedList: View {
         List {
             ForEach(model.approvedMonths, id: \.month) { month in
                 Section(month.month.formatted(.dateTime.month(.wide).year())) {
-                    if month.items.isEmpty {
-                        Text(model.approvedFilter.narrowsApproved
-                            ? "Ninguna PR de este mes coincide con los filtros"
-                            : "Sin PR aprobadas y mergeadas este mes")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(month.items) { item in
-                            PullRequestRow(
-                                item: item,
-                                showStatusColumns: true,
-                                showsConflictsColumn: false,
-                                showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
-                                showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
-                            )
-                        }
+                    ForEach(month.items) { item in
+                        PullRequestRow(
+                            item: item,
+                            showStatusColumns: true,
+                            showsConflictsColumn: false,
+                            showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
+                            showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
+                        )
                     }
                 }
             }
-            if model.approvalsLoadedSince != nil {
-                footer
-            }
+            footer
         }
         .overlay {
             if model.isLoading {
@@ -387,30 +378,39 @@ private struct ApprovedList: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 HStack {
-                    Button("Reintentar") { model.requestOlderApprovals() }
+                    Button("Reintentar") { model.requestMoreApprovals() }
                     if let details = model.approvalsErrorDetails {
                         ErrorDetailsButton(details: details)
                     }
                 }
             }
             .padding(.vertical, 4)
-        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved && !model.isLoadingOlderApprovals {
-            // Filtrando, un mes puede quedar vacío y la fila seguiría visible:
-            // se carga a mano para no recorrer todo el historial de golpe.
-            Button("Cargar el mes anterior") { model.requestOlderApprovals() }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved
+                    && model.approvalsLimit > 0 && !model.isLoadingApprovals {
+            // Filtrando, la fila seguiría visible con pocos resultados: se carga
+            // a mano para no recorrer todo el historial de golpe.
+            VStack(spacing: 6) {
+                if model.items(for: .approved).isEmpty {
+                    Text("Ninguna de las PR cargadas coincide con los filtros")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Cargar 20 más") { model.requestMoreApprovals() }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
         } else if model.hasMoreApprovals {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Cargando el mes anterior…")
+                Text("Cargando PR aprobadas…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            // Se repite al cambiar el mes cargado mientras la fila siga visible.
-            .task(id: model.approvalsLoadedSince) { model.requestOlderApprovals() }
+            // Se repite tras cada tanda mientras la fila siga visible, y tras
+            // «Actualizar» (que reinicia la lista).
+            .task(id: model.approvalsTrigger) { model.requestMoreApprovals() }
         } else {
             Text("No hay más PR aprobadas y mergeadas")
                 .font(.caption)
@@ -1321,20 +1321,21 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var visitedPullRequests = Set(
         UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
     )
-    /// PR aprobadas por mí, por número. Puede incluir aprobaciones anteriores a
-    /// `approvalsLoadedSince`, que no se muestran hasta cargar su mes.
+    /// PR aprobadas por mí encontradas hasta ahora, por número. Puede incluir
+    /// más de las que se muestran (ver `loadedApprovals`).
     @Published private(set) var approvals: [Int: PullRequestItem] = [:]
-    /// Inicio del mes más antiguo cargado por completo en «Aprobadas».
-    @Published private(set) var approvalsLoadedSince: Date?
-    @Published private(set) var isLoadingOlderApprovals = false
-    @Published private(set) var hasMoreApprovals = true
+    /// Cuántas aprobadas se pueden mostrar: crece de `ApprovalSearch.pageSize`
+    /// en `pageSize`. Es 0 hasta que se abre la pestaña por primera vez.
+    @Published private(set) var approvalsLimit = 0
+    @Published private(set) var isLoadingApprovals = false
+    @Published private var approvalsProgress = ApprovalSearch.Progress()
     @Published private(set) var approvalsError: String? {
         didSet { approvalsErrorDetails = nil }
     }
     @Published private(set) var approvalsErrorDetails: String?
     private var login: String?
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
-    private var approvalsGeneration = 0
+    @Published private var approvalsGeneration = 0
     private var loadedRepository: String?
     /// Token leído una sola vez del Llavero por ejecución, para no repetir
     /// diálogos de acceso. Nunca se registra ni se muestra.
@@ -1514,53 +1515,58 @@ final class ReviewDeskModel: ObservableObject {
         return titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// PR aprobadas de los meses ya cargados, sin filtrar.
+    /// PR aprobadas que se muestran, sin filtrar.
     private var loadedApprovals: [PullRequestItem] {
-        guard let approvalsLoadedSince else { return [] }
-        return approvals.values.filter { $0.date >= approvalsLoadedSince }
+        approvalsProgress.visible(approvals.values, limit: approvalsLimit)
     }
 
-    /// Meses cargados en «Aprobadas», del actual hacia atrás. El filtro y el
-    /// orden se aplican dentro de cada mes.
+    /// «Aprobadas» agrupadas por mes, del más reciente al más antiguo. El filtro
+    /// y el orden se aplican dentro de cada mes.
     var approvedMonths: [(month: Date, items: [PullRequestItem])] {
-        guard let approvalsLoadedSince else { return [] }
-        let byMonth = Dictionary(grouping: approvals.values) { ApprovalSearch.startOfMonth($0.date) }
-        return ApprovalSearch.months(from: .now, through: approvalsLoadedSince).map { month in
-            (month, approvedFilter.applyToApproved(to: byMonth[month] ?? []))
+        let byMonth = Dictionary(grouping: loadedApprovals) { ApprovalSearch.startOfMonth($0.date) }
+        return byMonth.keys.sorted(by: >).compactMap { month in
+            let items = approvedFilter.applyToApproved(to: byMonth[month] ?? [])
+            return items.isEmpty ? nil : (month, items)
         }
     }
 
-    /// Para el scroll infinito: carga el mes anterior sin atarse a la vida de la vista.
-    func requestOlderApprovals() {
-        Task { await loadOlderApprovals() }
+    var hasMoreApprovals: Bool {
+        !approvalsProgress.isExhausted || approvals.count > approvalsLimit
     }
 
-    func loadOlderApprovals() async {
-        guard let token, !tokenRejected, let login, let since = approvalsLoadedSince,
-              hasMoreApprovals, !isLoadingOlderApprovals, !isLoading,
+    /// Cambia cuando la fila final de «Aprobadas» debe volver a pedir PR.
+    var approvalsTrigger: String { "\(approvalsGeneration)-\(approvalsLimit)-\(isLoading)" }
+
+    /// Para el scroll infinito: carga sin atarse a la vida de la vista.
+    func requestMoreApprovals() {
+        Task { await loadMoreApprovals() }
+    }
+
+    func loadMoreApprovals() async {
+        guard let token, !tokenRejected, let login,
+              hasMoreApprovals, !isLoadingApprovals, !isLoading,
               let settings = try? ConnectionSettings.load(),
               loadedRepository == settings.key else { return }
         let generation = approvalsGeneration
-        let (owner, name) = (settings.owner, settings.repository)
-        let monthStart = Calendar.current.date(byAdding: .month, value: -1, to: since)!
-        isLoadingOlderApprovals = true
+        let target = approvalsLimit + ApprovalSearch.pageSize
+        isLoadingApprovals = true
         approvalsError = nil
-        defer { isLoadingOlderApprovals = false }
+        defer {
+            if generation == approvalsGeneration { isLoadingApprovals = false }
+        }
         do {
             let client = GitHubClient(token: token, baseURL: settings.baseURL)
-            let result = try await client.approvals(
-                owner: owner, repository: name, login: login, from: monthStart, before: since
-            )
-            var hasMore = true
-            if result.reviewedCount == 0 {
-                hasMore = try await client.hasReviewedPulls(
-                    owner: owner, repository: name, login: login, before: monthStart
+            while !approvalsProgress.isExhausted,
+                  approvalsProgress.visible(approvals.values, limit: target).count < target {
+                let result = try await client.approvals(
+                    owner: settings.owner, repository: settings.repository, login: login,
+                    before: approvalsProgress.searchBefore, skipping: approvalsProgress.seen
                 )
+                guard generation == approvalsGeneration else { return }
+                merge(approvals: result.items)
+                approvalsProgress.record(result.found, totalCount: result.totalCount)
             }
-            guard generation == approvalsGeneration else { return }
-            merge(approvals: result.items)
-            hasMoreApprovals = hasMore
-            approvalsLoadedSince = monthStart
+            approvalsLimit = target
         } catch {
             guard generation == approvalsGeneration else { return }
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
@@ -1579,10 +1585,10 @@ final class ReviewDeskModel: ObservableObject {
     private func resetApprovals() {
         approvalsGeneration += 1
         approvals = [:]
-        approvalsLoadedSince = nil
-        hasMoreApprovals = true
+        approvalsLimit = 0
+        approvalsProgress = ApprovalSearch.Progress()
         approvalsError = nil
-        isLoadingOlderApprovals = false
+        isLoadingApprovals = false
     }
 
     func refresh() async {
@@ -1625,16 +1631,9 @@ final class ReviewDeskModel: ObservableObject {
                 repository: settings.repository,
                 onProgress: { [weak self] done, total in self?.progress = (done, total) }
             )
-            // Aprobadas: al actualizar se vuelve a empezar por el mes actual.
-            let currentMonth = ApprovalSearch.startOfMonth(.now)
-            let approved = try await client.approvals(
-                owner: settings.owner, repository: settings.repository, login: result.login,
-                from: currentMonth, before: nil
-            )
+            // Aprobadas no se pide aquí: se carga al abrir su pestaña.
             resetApprovals()
             login = result.login
-            merge(approvals: approved.items)
-            approvalsLoadedSince = currentMonth
             let rules = ReviewRules.load()
             pullRequests = result.items.map { $0.with(rules: rules) }
             reconcileCandidateFilter()
@@ -2454,23 +2453,41 @@ private struct SearchIssue: Decodable {
     }
 }
 
-/// Búsqueda de PR revisadas por mí, por ventanas de fecha de actualización.
-/// Una review actualiza la PR, así que una PR aprobada en el mes M tiene su
-/// última actualización en M o después: cargando los meses desde el actual
-/// hacia atrás, cada mes queda completo al cargar su ventana.
+/// Búsqueda de PR revisadas por mí, de la actualizada más recientemente a la
+/// más antigua, en páginas de `pageSize`.
 enum ApprovalSearch {
-    static func query(owner: String, repository: String, login: String, from: Date?, before: Date?) -> String {
-        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "reviewed-by:\(login)"]
-        switch (from, before) {
-        case let (from?, before?):
-            terms.append("updated:\(format(from))..\(format(before.addingTimeInterval(-1)))")
-        case let (from?, nil):
-            terms.append("updated:>=\(format(from))")
-        case let (nil, before?):
-            terms.append("updated:<\(format(before))")
-        case (nil, nil):
-            break
+    static let pageSize = 20
+
+    /// Hasta dónde ha llegado la búsqueda. Pagina por fecha de actualización y
+    /// no por número de página, así no la corta el tope de 1000 resultados.
+    struct Progress {
+        private(set) var seen: Set<Int> = []
+        private(set) var oldestUpdate: Date?
+        private(set) var isExhausted = false
+
+        /// La página siguiente incluye el segundo de la última PR vista, por si
+        /// hay otras actualizadas en ese mismo segundo.
+        var searchBefore: Date? { oldestUpdate?.addingTimeInterval(1) }
+
+        mutating func record(_ found: [(number: Int, updatedAt: Date)], totalCount: Int) {
+            let previousCount = seen.count
+            seen.formUnion(found.map(\.number))
+            if let oldest = found.map(\.updatedAt).min() { oldestUpdate = oldest }
+            isExhausted = totalCount <= found.count || seen.count == previousCount
         }
+
+        /// Las `limit` aprobaciones más recientes que ya son definitivas. Una
+        /// review actualiza la PR, así que lo que falta por buscar solo puede
+        /// tener aprobaciones anteriores a `oldestUpdate`.
+        func visible(_ items: some Sequence<PullRequestItem>, limit: Int) -> [PullRequestItem] {
+            let cutoff = isExhausted ? .distantPast : (oldestUpdate ?? .distantFuture)
+            return Array(items.filter { $0.date >= cutoff }.sorted { $0.date > $1.date }.prefix(limit))
+        }
+    }
+
+    static func query(owner: String, repository: String, login: String, before: Date?) -> String {
+        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "reviewed-by:\(login)"]
+        if let before { terms.append("updated:<\(format(before))") }
         return terms.joined(separator: " ")
     }
 
@@ -2494,16 +2511,6 @@ enum ApprovalSearch {
         calendar.dateInterval(of: .month, for: date)!.start
     }
 
-    /// Inicios de mes desde el de `now` hasta `oldest` (incluido), del más reciente al más antiguo.
-    static func months(from now: Date, through oldest: Date, calendar: Calendar = .current) -> [Date] {
-        var months: [Date] = []
-        var month = startOfMonth(now, calendar: calendar)
-        while month >= oldest {
-            months.append(month)
-            month = calendar.date(byAdding: .month, value: -1, to: month)!
-        }
-        return months
-    }
 }
 
 private struct GitHubStatus: Decodable {
@@ -2867,50 +2874,40 @@ private struct GitHubClient: Sendable {
         }
     }
 
-    /// PR del repositorio con alguna review de `login` cuya última actualización
-    /// cae en [`from`, `before`) (sin `before`: hasta ahora), con la fecha de la
-    /// última aprobación de `login` en cada una. `reviewedCount` cuenta las PR
-    /// revisadas encontradas, aprobadas o no.
+    /// Una página de PR del repositorio con alguna review de `login`, actualizadas
+    /// antes de `before`. `items` trae las que `login` aprobó (sin las de
+    /// `skipping`) y `found`, todas las de la página, aprobadas o no.
     func approvals(
         owner: String,
         repository: String,
         login: String,
-        from: Date,
-        before: Date?
-    ) async throws -> (items: [PullRequestItem], reviewedCount: Int) {
-        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: from, before: before)
-        var path: String? = ApprovalSearch.path(query: query, perPage: 100)
-        var found: [SearchIssue] = []
-        while let currentPath = path {
-            let (data, http) = try await send(currentPath)
-            found += try GitHubResponse.decode(SearchResult.self, from: data, http: http).items
-            path = nextPage(http)
-        }
-        guard !found.isEmpty else { return ([], 0) }
+        before: Date?,
+        skipping: Set<Int>
+    ) async throws -> (items: [PullRequestItem], found: [(number: Int, updatedAt: Date)], totalCount: Int) {
+        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, before: before)
+        let (data, http) = try await send(ApprovalSearch.path(query: query, perPage: ApprovalSearch.pageSize))
+        let result = try GitHubResponse.decode(SearchResult.self, from: data, http: http)
+        let pending = result.items.filter { !skipping.contains($0.number) }
         let items = try await withThrowingTaskGroup(of: PullRequestItem?.self, returning: [PullRequestItem].self) { group in
             var nextIndex = 0
-            let initialBatch = min(Self.maxConcurrentPulls, found.count)
-            while nextIndex < initialBatch {
-                let issue = found[nextIndex]
+            func addNext() {
+                guard nextIndex < pending.count else { return }
+                let issue = pending[nextIndex]
                 nextIndex += 1
                 group.addTask {
                     try await loadApprovedItem(issue, owner: owner, repository: repository, login: login)
                 }
             }
+            for _ in 0..<Self.maxConcurrentPulls { addNext() }
             var loaded: [PullRequestItem] = []
             while let maybeItem = try await group.next() {
                 if let item = maybeItem { loaded.append(item) }
-                if nextIndex < found.count {
-                    let issue = found[nextIndex]
-                    nextIndex += 1
-                    group.addTask {
-                        try await loadApprovedItem(issue, owner: owner, repository: repository, login: login)
-                    }
-                }
+                addNext()
             }
             return loaded
         }
-        return (items, found.count)
+        let found = result.items.map { (number: $0.number, updatedAt: $0.updatedAt ?? $0.createdAt) }
+        return (items, found, result.totalCount)
     }
 
     private func loadApprovedItem(
@@ -2959,13 +2956,6 @@ private struct GitHubClient: Sendable {
             hasOtherCurrentHeadApproval: false,
             isReviewRequested: false
         )
-    }
-
-    /// ¿Hay alguna PR revisada por `login` actualizada antes de `before`?
-    func hasReviewedPulls(owner: String, repository: String, login: String, before: Date) async throws -> Bool {
-        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, from: nil, before: before)
-        let (data, http) = try await send(ApprovalSearch.path(query: query, perPage: 1))
-        return try GitHubResponse.decode(SearchResult.self, from: data, http: http).totalCount > 0
     }
 
     private func postGraphQL(_ body: Data) async throws -> (Data, HTTPURLResponse) {
