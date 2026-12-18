@@ -78,28 +78,34 @@ final class GraphQLPullRequestTests: XCTestCase {
         XCTAssertNil(try page(0).nextCursor(pageSize: 50))
     }
 
-    func testDecodesTheReviewedSearchIntoApprovedRows() throws {
+    func testDecodesTheMergedSearchIntoRowsWithWhoMergedThem() throws {
         let response = try GraphQLSearchResponse.decode(Data(Self.search.utf8))
         let connection = try XCTUnwrap(response.data?.search?.connection)
         XCTAssertEqual(connection.totalCount, 2)
         XCTAssertNil(connection.nextCursor(pageSize: 50))
 
         let rows = connection.items.map { node in
-            PullRequestItem.approved(
+            PullRequestItem.merged(
                 pull: node.pullRequest, repository: "acme/project", login: "yo",
                 reviews: node.reviewList, issueComments: node.issueComments,
                 inlineComments: node.inlineComments, threads: node.threads
             )
         }
-        let approved = try XCTUnwrap(rows.first ?? nil)
+        let approved = try XCTUnwrap(rows.first)
         XCTAssertEqual(approved.pullRequest.state, "closed")
+        XCTAssertEqual(approved.pullRequest.mergedBy?.login, "lead")
+        XCTAssertEqual(approved.pullRequest.baseRefName, "develop")
+        // Se agrupa y ordena por la fecha de merge, no por la de aprobación.
+        XCTAssertEqual(approved.date, ISO8601DateFormatter().date(from: "2026-11-21T09:30:00Z"))
         XCTAssertNil(approved.pullRequest.ciStatus)
         XCTAssertNil(approved.pullRequest.additions)
         XCTAssertEqual(approved.myApprovalStatus, .approved)
         XCTAssertEqual(approved.approvalDate, ISO8601DateFormatter().date(from: "2026-11-20T09:00:00Z"))
         XCTAssertFalse(approved.belongsInCommented)
-        // Revisada sin aprobar: no es una fila de Aprobadas.
-        XCTAssertNil(rows.last ?? nil)
+        // Mergeada sin mi approve: también se lista, sin mi aprobación ni quién la mergeó.
+        let notApproved = try XCTUnwrap(rows.last)
+        XCTAssertEqual(notApproved.myApprovalStatus, .none)
+        XCTAssertNil(notApproved.pullRequest.mergedBy)
     }
 
     func testTheSearchCountDecodesWithoutNodes() throws {
@@ -158,6 +164,9 @@ final class GraphQLPullRequestTests: XCTestCase {
               "updatedAt": "2026-11-21T10:00:00Z",
               "url": "https://github.com/acme/project/pull/3",
               "isDraft": false,
+              "baseRefName": "develop",
+              "mergedAt": "2026-11-21T09:30:00Z",
+              "mergedBy": { "login": "lead", "__typename": "User" },
               "author": { "login": "ana", "__typename": "User" },
               "labels": { "nodes": [] },
               "milestone": null,

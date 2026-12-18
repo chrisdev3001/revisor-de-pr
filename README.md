@@ -11,10 +11,14 @@ PR se delega al navegador predeterminado.
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y
   commits posteriores a reviews previas.
-- **Aprobadas**: PR con una review tuya `APPROVED`, agrupadas por mes. No se
+- **Aprobadas (Merged)**: todas las PR mergeadas en una rama, agrupadas por mes de
+  merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece las
+  ramas protegidas y las bases de las PR conocidas) y el autor (por defecto tú, o
+  «Todos»); cambiar cualquiera de los dos vuelve a cargar la lista. La columna
+  **Mergeado por** indica quién la mergeó, y **Approve** si la aprobaste tú. No se
   cargan hasta abrir la pestaña: entonces se traen las 10 más recientes y, al
-  llegar al final de la lista, otras 10 (scroll infinito). La fecha mostrada es `submitted_at` de tu última
-  aprobación, incluso si la PR ya se cerró o fusionó. **Actualizar** vuelve a
+  llegar al final de la lista, otras 10 (scroll infinito). La fecha mostrada es
+  la del merge. **Actualizar** vuelve a
   empezar por las 10 más recientes. Estas filas no muestran CI: se obtienen con la
   búsqueda GraphQL de GitHub, que trae en una consulta las reviews, comentarios e
   hilos de cada PR, pero no el CI. Las búsquedas cuentan para el límite de
