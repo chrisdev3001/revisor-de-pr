@@ -1073,15 +1073,21 @@ private struct PullRequestRow: View {
                                 // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
                                 // «Aprobadas», que busca solo PR mergeadas.
                                 let isMerged = item.pullRequest.state != "open"
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(isMerged ? .purple : .green)
-                                    .help(isMerged
-                                        ? "Aprobada por ti · Merged"
-                                        : "Aprobada por ti (pendiente de merge)")
+                                if !isMerged, let help = item.approvalHelpText {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.orange)
+                                        .help(help)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(isMerged ? .purple : .green)
+                                        .help(isMerged
+                                            ? "Aprobada por ti · Merged"
+                                            : "Aprobada por ti (pendiente de merge)")
+                                }
                             case .lost:
                                 Image(systemName: "checkmark.circle.badge.xmark")
                                     .foregroundStyle(.orange)
-                                    .help("Perdió tu aprobación")
+                                    .help(item.approvalHelpText ?? "Perdió tu aprobación")
                             case .none:
                                 EmptyView()
                             }
@@ -1122,11 +1128,9 @@ private struct PullRequestRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(item.hasConflicts || !showsApproveButton)
+                .disabled(item.approveBlockedReason != nil || !showsApproveButton)
                 .frame(width: 88, alignment: .center)
-                .help(item.hasConflicts
-                    ? "No se puede aprobar: la PR tiene conflictos con la rama base"
-                    : "Abrir «Submit review» de esta PR en GitHub")
+                .help(item.approveBlockedReason ?? "Abrir «Submit review» de esta PR en GitHub")
                 .opacity(showsApproveButton ? 1 : 0)
                 .allowsHitTesting(showsApproveButton)
                 .accessibilityHidden(!showsApproveButton)
@@ -2378,6 +2382,58 @@ struct PullRequestItem: Identifiable {
     /// En «Aprobadas (Merged)», la fecha de merge; en las abiertas, la de mi aprobación.
     var date: Date { pullRequest.mergedAt ?? approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    /// Lo que le falta a la PR para estar en orden: conflictos, minors sin corregir
+    /// o comentarios míos sin aplicar. Vacío si no hay nada pendiente.
+    var pendingWork: [String] {
+        var pending: [String] = []
+        if hasConflicts { pending.append("tiene conflictos con la rama base") }
+        if let findings, !findings.isAllResolved {
+            pending.append("\(findings.total - findings.resolved) de \(findings.total) minors sin corregir")
+        }
+        if let myComments, !myComments.isAllResolved {
+            pending.append("\(myComments.total - myComments.resolved) de \(myComments.total) comentarios tuyos sin aplicar")
+        }
+        return pending
+    }
+    /// La aprobé y hay trabajo pendiente, o perdió mi aprobación: el icono de
+    /// «Approve» se muestra en naranja.
+    var approvalNeedsAttention: Bool {
+        switch myApprovalStatus {
+        case .approved: !pendingWork.isEmpty
+        case .lost: true
+        case .none: false
+        }
+    }
+    /// Por qué no tiene sentido aprobarla ahora, o nil si se puede aprobar.
+    /// Ya aprobada: no hace falta volver a aprobar (y si tiene trabajo pendiente,
+    /// tampoco). Con el approve perdido se puede volver a aprobar solo cuando
+    /// no queda nada pendiente.
+    var approveBlockedReason: String? {
+        let pending = pendingWork
+        if myApprovalStatus == .approved {
+            return pending.isEmpty
+                ? "Ya la aprobaste y está todo en orden"
+                : "Ya la aprobaste, pero esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
+        }
+        if !pending.isEmpty {
+            return "Esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
+        }
+        return nil
+    }
+    /// Tooltip del icono de «Approve».
+    var approvalHelpText: String? {
+        let pending = pendingWork
+        let detail = pending.isEmpty ? "" : "\n" + pending.map { "• \($0)" }.joined(separator: "\n")
+        switch myApprovalStatus {
+        case .approved where pending.isEmpty: return nil
+        case .approved: return "Esta PR tiene trabajo por hacer" + detail
+        case .lost:
+            return pending.isEmpty
+                ? "Perdió tu aprobación"
+                : "Perdió tu aprobación y tiene trabajo por hacer" + detail
+        case .none: return nil
+        }
+    }
     /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
     var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
     var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }

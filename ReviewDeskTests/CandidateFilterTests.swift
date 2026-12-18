@@ -454,6 +454,44 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertFalse(filter.matchesTitle(item(title: "Fix PROJ 1").pullRequest))
     }
 
+    func testAnApprovedPullRequestInOrderCannotBeApprovedAgainAndStaysGreen() {
+        let approved = item(myApprovalStatus: .approved, findings: PullRequestFindings(total: 3, resolved: 3))
+
+        XCTAssertTrue(approved.pendingWork.isEmpty)
+        XCTAssertFalse(approved.approvalNeedsAttention)
+        XCTAssertNil(approved.approvalHelpText)
+        XCTAssertEqual(approved.approveBlockedReason, "Ya la aprobaste y está todo en orden")
+    }
+
+    func testAnApprovedPullRequestWithPendingWorkNeedsAttention() {
+        var approved = item(
+            mergeableState: "dirty",
+            myApprovalStatus: .approved,
+            findings: PullRequestFindings(total: 13, resolved: 12)
+        )
+        approved.myComments = PullRequestFindings(total: 1, resolved: 0)
+
+        XCTAssertEqual(approved.pendingWork, [
+            "tiene conflictos con la rama base",
+            "1 de 13 minors sin corregir",
+            "1 de 1 comentarios tuyos sin aplicar",
+        ])
+        XCTAssertTrue(approved.approvalNeedsAttention)
+        XCTAssertTrue(approved.approvalHelpText?.hasPrefix("Esta PR tiene trabajo por hacer") == true)
+        XCTAssertNotNil(approved.approveBlockedReason)
+    }
+
+    func testALostApprovalCanBeRenewedOnlyWithoutPendingWork() {
+        let inOrder = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 2))
+        XCTAssertTrue(inOrder.approvalNeedsAttention)
+        XCTAssertEqual(inOrder.approvalHelpText, "Perdió tu aprobación")
+        XCTAssertNil(inOrder.approveBlockedReason)
+
+        let pending = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 1))
+        XCTAssertTrue(pending.approvalHelpText?.hasPrefix("Perdió tu aprobación y tiene trabajo por hacer") == true)
+        XCTAssertNotNil(pending.approveBlockedReason)
+    }
+
     private func item(
         number: Int = 42,
         state: String = "open",
