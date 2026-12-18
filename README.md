@@ -40,8 +40,8 @@ disponibles (CI, mergeabilidad) se muestran como «sin confirmar».
    - **Token**: PAT fine-grained o clásico. Se guarda solo en el Llavero.
 
 En **Ajustes** también se editan las reglas de «Para revisar» (listas separadas
-por comas): autores ignorados, etiquetas que bloquean y textos de título que
-bloquean. Se aplican al cerrar Ajustes, sin recargar.
+por comas), que ocultan PR de esa pestaña: por autor, por etiqueta o por un
+texto que contenga el título. Se aplican al cerrar Ajustes, sin recargar.
 
 Por terminal:
 

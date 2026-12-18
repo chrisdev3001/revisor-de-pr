@@ -1105,17 +1105,17 @@ private struct ReviewRulesForm: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Reglas de «Para revisar»")
                 .font(.headline)
-            LabeledContent("Autores ignorados") {
+            LabeledContent("Ocultar PR del autor:") {
                 TextField("dependabot[bot], renovate[bot]", text: $ignoredAuthors)
             }
-            LabeledContent("Etiquetas que bloquean") {
+            LabeledContent("Ocultar PR con la etiqueta:") {
                 TextField("blocked, wip, hold", text: $blockingLabels)
             }
-            LabeledContent("Títulos que bloquean") {
+            LabeledContent("Ocultar títulos que contengan:") {
                 TextField("wip, do not merge", text: $blockingTitleTerms)
             }
             HStack {
-                Text("Separados por comas; no distingue mayúsculas. Los títulos bloquean si contienen el texto.")
+                Text("Separados por comas; no distingue mayúsculas. Autor y etiqueta deben coincidir completos; en el título basta con que lo contenga.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
