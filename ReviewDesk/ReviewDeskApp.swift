@@ -38,11 +38,11 @@ struct RootView: View {
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loading:
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(model.progressText)
-                        .foregroundStyle(.secondary)
-                }
+                LoadingCard(
+                    title: model.loadingTitle,
+                    detail: model.progressText,
+                    progress: model.progress
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
                 ReviewDeskView()
@@ -68,17 +68,17 @@ struct ReviewDeskView: View {
             VStack(spacing: 0) {
                 sectionContent
             }
+            .overlay {
+                // Aparece en cuanto se pulsa «Actualizar», antes de que llegue el
+                // primer lote, para que se vea que la app está trabajando.
+                if model.isLoading {
+                    RefreshingOverlay()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: model.isLoading)
             .safeAreaInset(edge: .top) {
-                if model.isLoadingMorePullRequests && selection != .approved {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(model.progressText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(6)
-                } else if let error = model.errorMessage, !model.pullRequests.isEmpty {
+                if !model.isLoading, let error = model.errorMessage, !model.pullRequests.isEmpty {
                     HStack(spacing: 8) {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.caption)
@@ -279,19 +279,56 @@ private struct ErrorDetailsButton: View {
     }
 }
 
-/// Oscurece la lista mientras se refresca, con un spinner grande en el centro.
+/// Atenúa la lista mientras se refresca y muestra en el centro una tarjeta con
+/// el spinner y el progreso. No bloquea: la lista sigue respondiendo debajo.
 private struct RefreshingOverlay: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45)
+            Color.black.opacity(0.12)
+            LoadingCard(
+                title: model.loadingTitle,
+                detail: model.progressText,
+                progress: model.progress
+            )
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
+            .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Spinner grande con un título, el paso actual y, cuando se conoce el total,
+/// una barra de progreso.
+private struct LoadingCard: View {
+    let title: String
+    let detail: String
+    let progress: (done: Int, total: Int)?
+
+    var body: some View {
+        VStack(spacing: 14) {
             ProgressView()
                 .controlSize(.large)
-                .scaleEffect(1.5)
-                // Sobre el fondo oscuro, el spinner va claro también en modo claro.
-                .environment(\.colorScheme, .dark)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            if let progress, progress.total > 0 {
+                ProgressView(value: Double(min(progress.done, progress.total)),
+                             total: Double(progress.total))
+                    .progressViewStyle(.linear)
+                    .frame(width: 220)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Actualizando…")
+        .padding(.horizontal, 32)
+        .padding(.vertical, 26)
+        .frame(minWidth: 320)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -368,11 +405,6 @@ private struct ApprovedList: View {
                 }
             }
             footer
-        }
-        .overlay {
-            if model.isLoading {
-                RefreshingOverlay()
-            }
         }
     }
 
@@ -1443,8 +1475,6 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var phase: AppPhase = .starting
     @Published private(set) var pullRequests: [PullRequestItem] = []
     @Published private(set) var isLoading = false
-    /// Ya se ha pintado algún lote de PR abiertas y se siguen pidiendo los demás.
-    @Published private(set) var isLoadingMorePullRequests = false
     @Published private(set) var isVerifying = false
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
@@ -1497,6 +1527,11 @@ final class ReviewDeskModel: ObservableObject {
 
     var isBusy: Bool { isLoading || isVerifying }
     var canUseStoredToken: Bool { (token != nil && !tokenRejected) || keychainReadFailed }
+    /// Título del aviso de carga: la primera vez se cargan las PR; después,
+    /// al pulsar «Actualizar», se buscan novedades sobre lo que ya se ve.
+    var loadingTitle: String {
+        pullRequests.isEmpty ? "Cargando las pull requests…" : "Obteniendo las últimas actualizaciones…"
+    }
     var progressText: String {
         guard let progress, progress.total > 0 else { return "Conectando con GitHub…" }
         return "Cargando PR \(progress.done) de \(progress.total)…"
@@ -1791,7 +1826,6 @@ final class ReviewDeskModel: ObservableObject {
         progress = nil
         defer {
             isLoading = false
-            isLoadingMorePullRequests = false
             progress = nil
         }
         let settings: ConnectionSettings
@@ -1853,7 +1887,6 @@ final class ReviewDeskModel: ObservableObject {
         pullRequests = (pullRequests.filter { !received.contains($0.id) } + items.map { $0.with(rules: rules) })
             .sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt }
         loadedRepository = repository
-        isLoadingMorePullRequests = true
         phase = .ready
     }
 
