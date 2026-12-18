@@ -1063,7 +1063,7 @@ private struct PullRequestRow: View {
                 }
 
                 if showsApprovers {
-                    ApproversView(approvers: item.approvers)
+                    ApproversView(approvers: item.approvers, names: item.approverNames)
                 } else {
                     Color.clear
                         .frame(width: 60, height: 24)
@@ -1156,6 +1156,8 @@ private struct ApproversView: View {
     static let width: CGFloat = 110
     private static let maxIcons = 4
     let approvers: [String]
+    let names: [String: String]
+    @State private var shownApprover: String?
 
     var body: some View {
         let shown = approvers.prefix(Self.maxIcons)
@@ -1171,10 +1173,28 @@ private struct ApproversView: View {
                     .foregroundStyle(.secondary)
                     .help(approvers.count == 1 ? "1 approve" : "\(approvers.count) approves")
                 ForEach(Array(shown), id: \.self) { login in
-                    Image(systemName: "hand.thumbsup.fill")
-                        .foregroundStyle(.green)
-                        .help("Aprobada por @\(login)")
-                        .accessibilityLabel("Aprobada por @\(login)")
+                    Button { shownApprover = login } label: {
+                        Image(systemName: "hand.thumbsup.fill")
+                            .foregroundStyle(.green)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Aprobada por @\(login)")
+                    .accessibilityLabel("Aprobada por @\(login)")
+                    .popover(
+                        isPresented: Binding(
+                            get: { shownApprover == login },
+                            set: { if !$0 { shownApprover = nil } }
+                        )
+                    ) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Aprobada por").font(.caption).foregroundStyle(.secondary)
+                            Text("@\(login)").font(.headline).textSelection(.enabled)
+                            if let name = names[login], !name.isEmpty {
+                                Text(name).textSelection(.enabled)
+                            }
+                        }
+                        .padding(12)
+                    }
                 }
                 if !rest.isEmpty {
                     Text("+\(rest.count)")
@@ -2363,6 +2383,8 @@ struct PullRequestItem: Identifiable {
     var myComments: PullRequestFindings? = nil
     /// Logins con un approve vigente; solo se calcula para las PR abiertas.
     var approvers: [String] = []
+    /// Nombre de perfil de cada approver (por login), si GitHub lo dio.
+    var approverNames: [String: String] = [:]
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -2702,7 +2724,12 @@ struct PullRequest: Decodable {
 }
 
 struct PullHead: Decodable { let sha: String }
-struct GitHubUser: Decodable { let login: String; let type: String? }
+struct GitHubUser: Decodable {
+    let login: String
+    let type: String?
+    /// Nombre visible del perfil; solo lo trae GraphQL y puede faltar.
+    var name: String? = nil
+}
 struct GitHubLabel: Decodable { let name: String }
 struct GitHubMilestone: Decodable, Hashable { let title: String }
 struct GitHubReview: Decodable {
@@ -2865,16 +2892,17 @@ struct GraphQLConnection<Node: Decodable>: Decodable {
 struct GraphQLActor: Decodable {
     let login: String
     let typename: String?
+    let name: String?
 
     enum CodingKeys: String, CodingKey {
-        case login
+        case login, name
         case typename = "__typename"
     }
 
     var user: GitHubUser {
         let isBot = typename == "Bot"
         let restLogin = isBot && !login.lowercased().hasSuffix("[bot]") ? login + "[bot]" : login
-        return GitHubUser(login: restLogin, type: typename)
+        return GitHubUser(login: restLogin, type: typename, name: name)
     }
 }
 
@@ -3189,6 +3217,12 @@ extension PullRequestItem {
             findings: findings,
             myComments: myComments,
             approvers: currentApprovers(in: pullReviews, excluding: pull.user.login),
+            approverNames: Dictionary(
+                pullReviews.compactMap { review in
+                    review.user.flatMap { user in user.name.map { (user.login, $0) } }
+                },
+                uniquingKeysWith: { _, last in last }
+            ),
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
@@ -3330,7 +3364,7 @@ private struct GitHubClient: Sendable {
       milestone { title }
       reviews(first: 100) {
         pageInfo { hasNextPage endCursor }
-        nodes { author { login __typename } state submittedAt body url commit { oid } }
+        nodes { author { login __typename ... on User { name } } state submittedAt body url commit { oid } }
       }
       comments(first: 100) {
         pageInfo { hasNextPage endCursor }
