@@ -87,6 +87,33 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertNil(PullRequestItem.latestRecentApproval(in: [recent], by: "myuser", since: .now))
     }
 
+    func testCurrentApproversKeepsOnlyReviewersWhoseLatestDecisionIsApproval() {
+        func review(_ login: String, _ state: String, _ time: TimeInterval) -> GitHubReview {
+            GitHubReview(
+                user: GitHubUser(login: login, type: "User"), state: state,
+                submittedAt: Date(timeIntervalSince1970: time), commitId: "head-1"
+            )
+        }
+        let reviews = [
+            review("zoe", "APPROVED", 1_000),
+            review("zoe", "COMMENTED", 2_000),        // un comentario no quita el approve
+            review("Ana", "APPROVED", 1_000),
+            review("ana", "APPROVED", 3_000),         // mismo usuario, se cuenta una vez
+            review("bob", "APPROVED", 1_000),
+            review("bob", "DISMISSED", 2_000),        // approve perdido
+            review("carl", "APPROVED", 1_000),
+            review("carl", "CHANGES_REQUESTED", 2_000),
+            review("myuser", "COMMENTED", 1_000),     // el autor respondiendo
+            review("dan", "COMMENTED", 1_000)
+        ]
+
+        XCTAssertEqual(
+            PullRequestItem.currentApprovers(in: reviews, excluding: "myuser"),
+            ["Ana", "zoe"]
+        )
+        XCTAssertEqual(PullRequestItem.currentApprovers(in: [], excluding: "myuser"), [])
+    }
+
     func testMyApprovalStatusTracksActiveLostDismissedAndReapprovedStates() {
         let me = GitHubUser(login: "myuser", type: "User")
         let t1 = Date(timeIntervalSince1970: 1_000)
@@ -425,6 +452,44 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: [feature, deploy]).map(\.pullRequest.title), ["[proj-123] Añade filtro"])
         XCTAssertTrue(filter.matchesTitle(item(title: "Fix [PROJ-1]").pullRequest))
         XCTAssertFalse(filter.matchesTitle(item(title: "Fix PROJ 1").pullRequest))
+    }
+
+    func testAnApprovedPullRequestInOrderCannotBeApprovedAgainAndStaysGreen() {
+        let approved = item(myApprovalStatus: .approved, findings: PullRequestFindings(total: 3, resolved: 3))
+
+        XCTAssertTrue(approved.pendingWork.isEmpty)
+        XCTAssertFalse(approved.approvalNeedsAttention)
+        XCTAssertNil(approved.approvalHelpText)
+        XCTAssertEqual(approved.approveBlockedReason, "Ya la aprobaste y está todo en orden")
+    }
+
+    func testAnApprovedPullRequestWithPendingWorkNeedsAttention() {
+        var approved = item(
+            mergeableState: "dirty",
+            myApprovalStatus: .approved,
+            findings: PullRequestFindings(total: 13, resolved: 12)
+        )
+        approved.myComments = PullRequestFindings(total: 1, resolved: 0)
+
+        XCTAssertEqual(approved.pendingWork, [
+            "tiene conflictos con la rama base",
+            "1 de 13 minors sin corregir",
+            "1 de 1 comentarios tuyos sin aplicar",
+        ])
+        XCTAssertTrue(approved.approvalNeedsAttention)
+        XCTAssertTrue(approved.approvalHelpText?.hasPrefix("Esta PR tiene trabajo por hacer") == true)
+        XCTAssertNotNil(approved.approveBlockedReason)
+    }
+
+    func testALostApprovalCanBeRenewedOnlyWithoutPendingWork() {
+        let inOrder = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 2))
+        XCTAssertTrue(inOrder.approvalNeedsAttention)
+        XCTAssertEqual(inOrder.approvalHelpText, "Perdió tu aprobación")
+        XCTAssertNil(inOrder.approveBlockedReason)
+
+        let pending = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 1))
+        XCTAssertTrue(pending.approvalHelpText?.hasPrefix("Perdió tu aprobación y tiene trabajo por hacer") == true)
+        XCTAssertNotNil(pending.approveBlockedReason)
     }
 
     private func item(

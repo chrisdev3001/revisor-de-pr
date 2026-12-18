@@ -14,17 +14,31 @@ final class ApprovalSearchTests: XCTestCase {
 
     func testFirstPageHasNoDateLimitAndLaterPagesUseExactUTCInstants() {
         XCTAssertEqual(
-            ApprovalSearch.query(owner: "acme", repository: "project", login: "myuser", before: nil),
-            "is:pr is:merged repo:acme/project reviewed-by:myuser sort:updated-desc"
+            MergedSearch.query(owner: "acme", repository: "project", base: "develop", author: "myuser", before: nil),
+            "is:pr is:merged repo:acme/project base:develop author:myuser sort:updated-desc"
         )
         XCTAssertEqual(
-            ApprovalSearch.query(owner: "acme", repository: "project", login: "myuser", before: date(2026, 12, 1)),
-            "is:pr is:merged repo:acme/project reviewed-by:myuser sort:updated-desc updated:<2026-11-30T23:00:00+00:00"
+            MergedSearch.query(
+                owner: "acme", repository: "project", base: "release-2.0", author: nil, before: date(2026, 12, 1)
+            ),
+            "is:pr is:merged repo:acme/project base:release-2.0 sort:updated-desc updated:<2026-11-30T23:00:00+00:00"
         )
     }
 
+    func testTheAuthorDefaultsToTheConnectedUserAndAllSearchesEveryAuthor() {
+        XCTAssertEqual(MergedAuthor.currentUser.login(currentUser: "me"), "me")
+        XCTAssertNil(MergedAuthor.all.login(currentUser: "me"))
+        XCTAssertEqual(MergedAuthor.login("ana").login(currentUser: "me"), "ana")
+        XCTAssertEqual(MergedSearch.defaultBaseBranch, "develop")
+    }
+
+    func testABranchWithSpacesOrColonsIsQuoted() {
+        XCTAssertEqual(MergedSearch.quoted("release/2.0"), "release/2.0")
+        XCTAssertEqual(MergedSearch.quoted("hot fix"), "\"hot fix\"")
+    }
+
     func testProgressAdvancesToTheOldestUpdateAndStopsOnTheLastPage() {
-        var progress = ApprovalSearch.Progress()
+        var progress = MergedSearch.Progress()
         XCTAssertNil(progress.searchBefore)
         progress.record([(1, date(2026, 12, 10)), (2, date(2026, 12, 5))], totalCount: 3)
         XCTAssertFalse(progress.isExhausted)
@@ -35,7 +49,7 @@ final class ApprovalSearchTests: XCTestCase {
     }
 
     func testProgressStopsWhenAPageBringsNothingNew() {
-        var progress = ApprovalSearch.Progress()
+        var progress = MergedSearch.Progress()
         progress.record([(1, date(2026, 12, 10))], totalCount: 5)
         progress.record([(1, date(2026, 12, 10))], totalCount: 5)
         XCTAssertTrue(progress.isExhausted)
@@ -59,7 +73,7 @@ final class ApprovalSearchTests: XCTestCase {
             )
         }
         let items = [item(1, approved: date(2026, 10, 1)), item(2, approved: date(2026, 12, 8)), item(3, approved: date(2026, 12, 9))]
-        var progress = ApprovalSearch.Progress()
+        var progress = MergedSearch.Progress()
         XCTAssertTrue(progress.visible(items, limit: 20).isEmpty)
         progress.record([(3, date(2026, 12, 10)), (2, date(2026, 12, 8)), (1, date(2026, 12, 5))], totalCount: 9)
         XCTAssertEqual(progress.visible(items, limit: 20).map(\.id), [3, 2])

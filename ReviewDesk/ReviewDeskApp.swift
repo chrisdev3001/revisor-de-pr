@@ -38,11 +38,11 @@ struct RootView: View {
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loading:
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(model.progressText)
-                        .foregroundStyle(.secondary)
-                }
+                LoadingCard(
+                    title: model.loadingTitle,
+                    detail: model.progressText,
+                    progress: model.progress
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
                 ReviewDeskView()
@@ -68,17 +68,17 @@ struct ReviewDeskView: View {
             VStack(spacing: 0) {
                 sectionContent
             }
+            .overlay {
+                // Aparece en cuanto se pulsa «Actualizar», antes de que llegue el
+                // primer lote, para que se vea que la app está trabajando.
+                if model.isLoading {
+                    RefreshingOverlay()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: model.isLoading)
             .safeAreaInset(edge: .top) {
-                if model.isLoadingMorePullRequests && selection != .approved {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(model.progressText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(6)
-                } else if let error = model.errorMessage, !model.pullRequests.isEmpty {
+                if !model.isLoading, let error = model.errorMessage, !model.pullRequests.isEmpty {
                     HStack(spacing: 8) {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.caption)
@@ -176,7 +176,7 @@ struct ReviewDeskView: View {
                     let showStatusColumns = !isCandidates
                     let showsUpdated = currentFilter.sortOrder.usesUpdatedDate
                     if showStatusColumns {
-                        PullRequestTableHeader(showsActionColumn: !isMine)
+                        PullRequestTableHeader(showsActionColumn: !isMine, showsApprovers: isMine)
                         Divider()
                     }
                     if selection == .commented && currentFilter.prioritizeLostApproval {
@@ -234,6 +234,7 @@ struct ReviewDeskView: View {
                                 // Una PR propia no se puede aprobar.
                                 showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
                                 showsActionColumn: !isMine,
+                                showsApprovers: isMine,
                                 highlightsVisited: isCandidates
                             )
                         }
@@ -278,19 +279,56 @@ private struct ErrorDetailsButton: View {
     }
 }
 
-/// Oscurece la lista mientras se refresca, con un spinner grande en el centro.
+/// Atenúa la lista mientras se refresca y muestra en el centro una tarjeta con
+/// el spinner y el progreso. No bloquea: la lista sigue respondiendo debajo.
 private struct RefreshingOverlay: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45)
+            Color.black.opacity(0.12)
+            LoadingCard(
+                title: model.loadingTitle,
+                detail: model.progressText,
+                progress: model.progress
+            )
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
+            .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Spinner grande con un título, el paso actual y, cuando se conoce el total,
+/// una barra de progreso.
+private struct LoadingCard: View {
+    let title: String
+    let detail: String
+    let progress: (done: Int, total: Int)?
+
+    var body: some View {
+        VStack(spacing: 14) {
             ProgressView()
                 .controlSize(.large)
-                .scaleEffect(1.5)
-                // Sobre el fondo oscuro, el spinner va claro también en modo claro.
-                .environment(\.colorScheme, .dark)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            if let progress, progress.total > 0 {
+                ProgressView(value: Double(min(progress.done, progress.total)),
+                             total: Double(progress.total))
+                    .progressViewStyle(.linear)
+                    .frame(width: 220)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Actualizando…")
+        .padding(.horizontal, 32)
+        .padding(.vertical, 26)
+        .frame(minWidth: 320)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -319,14 +357,18 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// «Aprobadas»: un apartado por mes, del más reciente al más antiguo. No se pide
-/// nada hasta abrir la pestaña: la fila final carga 10 PR al hacerse visible,
-/// tanto la primera vez como al llegar al final (scroll infinito).
+/// «Aprobadas (Merged)»: las PR mergeadas en una rama (por defecto `develop`) de
+/// un autor (por defecto el usuario conectado), un apartado por mes de merge, del
+/// más reciente al más antiguo. No se pide nada hasta abrir la pestaña: la fila
+/// final carga 10 PR al hacerse visible, tanto la primera vez como al llegar al
+/// final (scroll infinito).
 private struct ApprovedList: View {
     @EnvironmentObject private var model: ReviewDeskModel
 
     var body: some View {
         VStack(spacing: 0) {
+            MergedScopeBar()
+            Divider()
             PullRequestFilterBar(
                 filter: $model.approvedFilter,
                 authors: model.filterAuthors(for: .approved),
@@ -335,10 +377,12 @@ private struct ApprovedList: View {
                 defaultDraft: CandidateFilter.approvedDefault.draftFilter,
                 defaultSort: CandidateFilter.approvedDefault.sortOrder,
                 showsDraftFilter: false,
+                // El autor se elige arriba y filtra en la búsqueda de GitHub.
+                showsAuthorFilter: false,
                 sortOrders: CandidateSortOrder.approvedOptions
             )
             Divider()
-            PullRequestTableHeader(showsActionColumn: false, showsConflictsColumn: false)
+            PullRequestTableHeader(showsActionColumn: false, showsConflictsColumn: false, showsMergedBy: true)
             Divider()
             monthList
         }
@@ -354,38 +398,34 @@ private struct ApprovedList: View {
                             showStatusColumns: true,
                             showsConflictsColumn: false,
                             showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
-                            showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate
+                            showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate,
+                            showsMergedBy: true
                         )
                     }
                 }
             }
             footer
         }
-        .overlay {
-            if model.isLoading {
-                RefreshingOverlay()
-            }
-        }
     }
 
     @ViewBuilder
     private var footer: some View {
-        if let error = model.approvalsError {
+        if let error = model.mergedError {
             VStack(alignment: .leading, spacing: 6) {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 HStack {
-                    Button("Reintentar") { model.requestMoreApprovals() }
-                    if let details = model.approvalsErrorDetails {
+                    Button("Reintentar") { model.requestMoreMerged() }
+                    if let details = model.mergedErrorDetails {
                         ErrorDetailsButton(details: details)
                     }
                 }
             }
             .padding(.vertical, 4)
-        } else if model.hasMoreApprovals && model.approvedFilter.narrowsApproved
-                    && model.approvalsLimit > 0 {
+        } else if model.hasMoreMerged && model.approvedFilter.narrowsApproved
+                    && model.mergedLimit > 0 {
             // Filtrando, una tanda puede no añadir filas y el final seguiría a la
             // vista: se carga una vez por llegada, sin encadenar, para no recorrer
             // todo el historial de golpe. El botón cubre ese caso.
@@ -395,24 +435,24 @@ private struct ApprovedList: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                if model.isLoadingApprovals {
+                if model.isLoadingMerged {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Cargando PR aprobadas…")
+                        Text("Cargando PR mergeadas…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Button("Cargar 10 más") { model.requestMoreApprovals() }
+                    Button("Cargar 10 más") { model.requestMoreMerged() }
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .onAppear { model.requestMoreApprovals() }
-        } else if model.hasMoreApprovals {
+            .onAppear { model.requestMoreMerged() }
+        } else if model.hasMoreMerged {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Cargando PR aprobadas…")
+                Text("Cargando PR mergeadas en \(model.mergedBase)…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -420,14 +460,60 @@ private struct ApprovedList: View {
             .padding(.vertical, 6)
             // Se repite tras cada tanda mientras la fila siga visible, y tras
             // «Actualizar» (que reinicia la lista).
-            .task(id: model.approvalsTrigger) { model.requestMoreApprovals() }
+            .task(id: model.mergedTrigger) { model.requestMoreMerged() }
         } else {
-            Text("No hay más PR aprobadas y mergeadas")
+            Text(model.mergedPulls.isEmpty
+                ? (model.mergedAuthor == .all
+                    ? "No hay PR mergeadas en \(model.mergedBase)"
+                    : "No hay PR mergeadas en \(model.mergedBase) de este autor")
+                : "No hay más PR mergeadas en \(model.mergedBase)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }
+    }
+}
+
+/// Rama base y autor de «Aprobadas (Merged)». Los dos van en la búsqueda de
+/// GitHub: cambiarlos vacía la lista y la vuelve a cargar.
+private struct MergedScopeBar: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Picker(selection: $model.mergedBase) {
+                ForEach(model.mergedBranchOptions, id: \.self) { branch in
+                    Text(branch).tag(branch)
+                }
+            } label: {
+                Label("Mergeadas en", systemImage: "arrow.triangle.merge")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Rama en la que se mergearon las PR")
+
+            Picker(selection: $model.mergedAuthor) {
+                Text(model.currentLogin.map { "@\($0) (tú)" } ?? "Yo").tag(MergedAuthor.currentUser)
+                Text("Todos").tag(MergedAuthor.all)
+                if !model.mergedAuthorOptions.isEmpty {
+                    Divider()
+                    ForEach(model.mergedAuthorOptions, id: \.self) { login in
+                        Text("@\(login)").tag(MergedAuthor.login(login))
+                    }
+                }
+            } label: {
+                Label("Autor", systemImage: "person")
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Autor de las PR mergeadas")
+
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 
@@ -767,6 +853,10 @@ enum PullRequestReviewURL {
 private struct PullRequestTableHeader: View {
     var showsActionColumn = true
     var showsConflictsColumn = true
+    /// En «Mis PR» la columna lista quién ha aprobado, y es más ancha.
+    var showsApprovers = false
+    /// En «Aprobadas (Merged)»: quién mergeó la PR.
+    var showsMergedBy = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -781,7 +871,11 @@ private struct PullRequestTableHeader: View {
                     .frame(width: 108, alignment: .leading)
             }
             Text("Approve")
-                .frame(width: 60, alignment: .center)
+                .frame(width: showsApprovers ? ApproversView.width : 60, alignment: .center)
+            if showsMergedBy {
+                Text("Mergeado por")
+                    .frame(width: PullRequestRow.mergedByWidth, alignment: .leading)
+            }
             if showsActionColumn {
                 Text("Acción")
                     .frame(width: 88, alignment: .center)
@@ -802,12 +896,18 @@ private struct PullRequestRow: View {
     /// Solo se pinta junto con las columnas de estado; «Aprobadas» la oculta.
     var showsConflictsColumn: Bool = true
     var showsUpdatedDate: Bool = false
-    /// En «Aprobadas», la fecha de aprobación mientras se ordene por ella.
+    /// En «Aprobadas (Merged)», la fecha de merge mientras se ordene por ella.
     var showsApprovalDate: Bool = false
     var showsApproveButton: Bool = false
     /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
     var showsActionColumn: Bool = false
+    /// En «Mis PR»: cuántos approves tiene la PR y de quién, en vez del mío.
+    var showsApprovers: Bool = false
+    /// En «Aprobadas (Merged)»: columna con quién mergeó la PR.
+    var showsMergedBy: Bool = false
     var highlightsVisited: Bool = false
+
+    static let mergedByWidth: CGFloat = 130
 
     private var isVisited: Bool {
         highlightsVisited && model.visitedPullRequests.contains(item.pullRequest.htmlUrl.absoluteString)
@@ -962,27 +1062,57 @@ private struct PullRequestRow: View {
                         .help(status.help)
                 }
 
-                Color.clear
-                    .frame(width: 60, height: 24)
-                    .overlay {
-                        switch item.myApprovalStatus {
-                        case .approved:
-                            // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
-                            // «Aprobadas», que busca solo PR mergeadas.
-                            let isMerged = item.pullRequest.state != "open"
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(isMerged ? .purple : .green)
-                                .help(isMerged
-                                    ? "Aprobada por ti · Merged"
-                                    : "Aprobada por ti (pendiente de merge)")
-                        case .lost:
-                            Image(systemName: "checkmark.circle.badge.xmark")
-                                .foregroundStyle(.orange)
-                                .help("Perdió tu aprobación")
-                        case .none:
-                            EmptyView()
+                if showsApprovers {
+                    ApproversView(approvers: item.approvers)
+                } else {
+                    Color.clear
+                        .frame(width: 60, height: 24)
+                        .overlay {
+                            switch item.myApprovalStatus {
+                            case .approved:
+                                // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
+                                // «Aprobadas», que busca solo PR mergeadas.
+                                let isMerged = item.pullRequest.state != "open"
+                                if !isMerged, let help = item.approvalHelpText {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.orange)
+                                        .help(help)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(isMerged ? .purple : .green)
+                                        .help(isMerged
+                                            ? "Aprobada por ti · Merged"
+                                            : "Aprobada por ti (pendiente de merge)")
+                                }
+                            case .lost:
+                                Image(systemName: "checkmark.circle.badge.xmark")
+                                    .foregroundStyle(.orange)
+                                    .help(item.approvalHelpText ?? "Perdió tu aprobación")
+                            case .none:
+                                EmptyView()
+                            }
                         }
+                }
+            }
+
+            if showsMergedBy {
+                Group {
+                    if let mergedBy = item.pullRequest.mergedBy?.login {
+                        Text("@\(mergedBy)")
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(item.pullRequest.mergedAt.map {
+                                "Mergeada por @\(mergedBy) el \($0.formatted(date: .abbreviated, time: .shortened))"
+                            } ?? "Mergeada por @\(mergedBy)")
+                    } else {
+                        Text("—")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .help("GitHub no indica quién la mergeó")
                     }
+                }
+                .frame(width: Self.mergedByWidth, alignment: .leading)
             }
 
             if showsActionColumn {
@@ -998,11 +1128,9 @@ private struct PullRequestRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(item.hasConflicts || !showsApproveButton)
+                .disabled(item.approveBlockedReason != nil || !showsApproveButton)
                 .frame(width: 88, alignment: .center)
-                .help(item.hasConflicts
-                    ? "No se puede aprobar: la PR tiene conflictos con la rama base"
-                    : "Abrir «Submit review» de esta PR en GitHub")
+                .help(item.approveBlockedReason ?? "Abrir «Submit review» de esta PR en GitHub")
                 .opacity(showsApproveButton ? 1 : 0)
                 .allowsHitTesting(showsApproveButton)
                 .accessibilityHidden(!showsApproveButton)
@@ -1019,6 +1147,44 @@ private struct PullRequestRow: View {
         .onTapGesture {
             if isVisited { model.unmarkVisited(item.pullRequest.htmlUrl) }
         }
+    }
+}
+
+/// Un icono de «like» por cada approve vigente, con su autor en el tooltip.
+/// Si no caben, el resto se resume en «+N», con sus logins en el tooltip.
+private struct ApproversView: View {
+    static let width: CGFloat = 110
+    private static let maxIcons = 4
+    let approvers: [String]
+
+    var body: some View {
+        let shown = approvers.prefix(Self.maxIcons)
+        let rest = approvers.dropFirst(Self.maxIcons)
+        HStack(spacing: 4) {
+            if approvers.isEmpty {
+                Text("—")
+                    .foregroundStyle(.tertiary)
+                    .help("Sin approves todavía")
+            } else {
+                Text("\(approvers.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help(approvers.count == 1 ? "1 approve" : "\(approvers.count) approves")
+                ForEach(Array(shown), id: \.self) { login in
+                    Image(systemName: "hand.thumbsup.fill")
+                        .foregroundStyle(.green)
+                        .help("Aprobada por @\(login)")
+                        .accessibilityLabel("Aprobada por @\(login)")
+                }
+                if !rest.isEmpty {
+                    Text("+\(rest.count)")
+                        .foregroundStyle(.secondary)
+                        .help(rest.map { "@\($0)" }.joined(separator: ", "))
+                }
+            }
+        }
+        .font(.caption)
+        .frame(width: Self.width, height: 24, alignment: .center)
     }
 }
 
@@ -1058,17 +1224,17 @@ private struct ReviewRulesForm: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Reglas de «Para revisar»")
                 .font(.headline)
-            LabeledContent("Autores ignorados") {
+            LabeledContent("Ocultar PR del autor:") {
                 TextField("dependabot[bot], renovate[bot]", text: $ignoredAuthors)
             }
-            LabeledContent("Etiquetas que bloquean") {
+            LabeledContent("Ocultar PR con la etiqueta:") {
                 TextField("blocked, wip, hold", text: $blockingLabels)
             }
-            LabeledContent("Títulos que bloquean") {
+            LabeledContent("Ocultar títulos que contengan:") {
                 TextField("wip, do not merge", text: $blockingTitleTerms)
             }
             HStack {
-                Text("Separados por comas; no distingue mayúsculas. Los títulos bloquean si contienen el texto.")
+                Text("Separados por comas; no distingue mayúsculas. Autor y etiqueta deben coincidir completos; en el título basta con que lo contenga.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1313,8 +1479,6 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var phase: AppPhase = .starting
     @Published private(set) var pullRequests: [PullRequestItem] = []
     @Published private(set) var isLoading = false
-    /// Ya se ha pintado algún lote de PR abiertas y se siguen pidiendo los demás.
-    @Published private(set) var isLoadingMorePullRequests = false
     @Published private(set) var isVerifying = false
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
@@ -1332,21 +1496,32 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var visitedPullRequests = Set(
         UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
     )
-    /// PR aprobadas por mí encontradas hasta ahora, por número. Puede incluir
-    /// más de las que se muestran (ver `loadedApprovals`).
-    @Published private(set) var approvals: [Int: PullRequestItem] = [:]
-    /// Cuántas aprobadas se pueden mostrar: crece de `ApprovalSearch.pageSize`
-    /// en `pageSize`. Es 0 hasta que se abre la pestaña por primera vez.
-    @Published private(set) var approvalsLimit = 0
-    @Published private(set) var isLoadingApprovals = false
-    @Published private var approvalsProgress = ApprovalSearch.Progress()
-    @Published private(set) var approvalsError: String? {
-        didSet { approvalsErrorDetails = nil }
+    /// Rama base de «Aprobadas (Merged)». Cambiarla vuelve a cargar la lista.
+    @Published var mergedBase = MergedSearch.defaultBaseBranch {
+        didSet { if mergedBase != oldValue { resetMerged() } }
     }
-    @Published private(set) var approvalsErrorDetails: String?
+    /// Autor de las PR mergeadas; por defecto, el usuario conectado.
+    @Published var mergedAuthor = MergedAuthor.currentUser {
+        didSet { if mergedAuthor != oldValue { resetMerged() } }
+    }
+    /// Ramas protegidas del repositorio, para el desplegable de rama base.
+    @Published private(set) var protectedBranches: [String] = []
+    private var protectedBranchesRepository: String?
+    /// PR mergeadas encontradas hasta ahora, por número. Puede incluir más de
+    /// las que se muestran (ver `loadedMerged`).
+    @Published private(set) var mergedPulls: [Int: PullRequestItem] = [:]
+    /// Cuántas mergeadas se pueden mostrar: crece de `MergedSearch.pageSize`
+    /// en `pageSize`. Es 0 hasta que se abre la pestaña por primera vez.
+    @Published private(set) var mergedLimit = 0
+    @Published private(set) var isLoadingMerged = false
+    @Published private var mergedProgress = MergedSearch.Progress()
+    @Published private(set) var mergedError: String? {
+        didSet { mergedErrorDetails = nil }
+    }
+    @Published private(set) var mergedErrorDetails: String?
     private var login: String?
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
-    @Published private var approvalsGeneration = 0
+    @Published private var mergedGeneration = 0
     private var loadedRepository: String?
     /// Token leído una sola vez del Llavero por ejecución, para no repetir
     /// diálogos de acceso. Nunca se registra ni se muestra.
@@ -1356,6 +1531,11 @@ final class ReviewDeskModel: ObservableObject {
 
     var isBusy: Bool { isLoading || isVerifying }
     var canUseStoredToken: Bool { (token != nil && !tokenRejected) || keychainReadFailed }
+    /// Título del aviso de carga: la primera vez se cargan las PR; después,
+    /// al pulsar «Actualizar», se buscan novedades sobre lo que ya se ve.
+    var loadingTitle: String {
+        pullRequests.isEmpty ? "Cargando las pull requests…" : "Obteniendo las últimas actualizaciones…"
+    }
     var progressText: String {
         guard let progress, progress.total > 0 else { return "Conectando con GitHub…" }
         return "Cargando PR \(progress.done) de \(progress.total)…"
@@ -1440,7 +1620,7 @@ final class ReviewDeskModel: ObservableObject {
         tokenRejected = false
         keychainReadFailed = false
         pullRequests = []
-        resetApprovals()
+        resetMerged()
         loadedRepository = nil
         lastUpdated = nil
         await refresh()
@@ -1455,7 +1635,7 @@ final class ReviewDeskModel: ObservableObject {
             tokenRejected = false
             keychainReadFailed = false
             pullRequests = []
-            resetApprovals()
+            resetMerged()
             loadedRepository = nil
             lastUpdated = nil
             errorMessage = nil
@@ -1493,7 +1673,7 @@ final class ReviewDeskModel: ObservableObject {
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.author
         case .approved:
-            base = loadedApprovals
+            base = loadedMerged
             selected = approvedFilter.author
         }
         // El desplegable no ofrece cuentas cuyo usuario contenga "bot".
@@ -1518,7 +1698,7 @@ final class ReviewDeskModel: ObservableObject {
             base = pullRequests.filter(\.isUnreviewedOpenPullRequest)
             selected = candidateFilter.milestone
         case .approved:
-            base = loadedApprovals
+            base = loadedMerged
             selected = approvedFilter.milestone
         }
         var titles = Set(base.compactMap { $0.pullRequest.milestone?.title })
@@ -1526,80 +1706,116 @@ final class ReviewDeskModel: ObservableObject {
         return titles.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// PR aprobadas que se muestran, sin filtrar.
-    private var loadedApprovals: [PullRequestItem] {
-        approvalsProgress.visible(approvals.values, limit: approvalsLimit)
+    var currentLogin: String? { login }
+
+    /// Ramas que ofrece el desplegable: las protegidas, las bases de las PR
+    /// abiertas y de las mergeadas cargadas, `develop` y la elegida.
+    var mergedBranchOptions: [String] {
+        var names = Set(protectedBranches)
+        names.formUnion(pullRequests.compactMap(\.pullRequest.baseRefName))
+        names.formUnion(mergedPulls.values.compactMap(\.pullRequest.baseRefName))
+        names.insert(MergedSearch.defaultBaseBranch)
+        names.insert(mergedBase)
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// «Aprobadas» agrupadas por mes, del más reciente al más antiguo. El filtro
+    /// Autores que ofrece el desplegable, sin bots ni el usuario conectado
+    /// (que tiene su propia opción): los de las PR abiertas y las mergeadas cargadas.
+    var mergedAuthorOptions: [String] {
+        var logins = Set((pullRequests + Array(mergedPulls.values)).map(\.pullRequest.user.login))
+        if case .login(let selected) = mergedAuthor { logins.insert(selected) }
+        let filtered = logins.filter { candidate in
+            candidate.range(of: "bot", options: .caseInsensitive) == nil
+                && candidate.caseInsensitiveCompare(login ?? "") != .orderedSame
+        }
+        return filtered.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// PR mergeadas que se muestran, sin filtrar.
+    private var loadedMerged: [PullRequestItem] {
+        mergedProgress.visible(mergedPulls.values, limit: mergedLimit)
+    }
+
+    /// «Aprobadas (Merged)» agrupadas por mes de merge, del más reciente al más antiguo. El filtro
     /// y el orden se aplican dentro de cada mes.
     var approvedMonths: [(month: Date, items: [PullRequestItem])] {
-        let byMonth = Dictionary(grouping: loadedApprovals) { ApprovalSearch.startOfMonth($0.date) }
+        let byMonth = Dictionary(grouping: loadedMerged) { MergedSearch.startOfMonth($0.date) }
         return byMonth.keys.sorted(by: >).compactMap { month in
             let items = approvedFilter.applyToApproved(to: byMonth[month] ?? [])
             return items.isEmpty ? nil : (month, items)
         }
     }
 
-    var hasMoreApprovals: Bool {
-        !approvalsProgress.isExhausted || approvals.count > approvalsLimit
+    var hasMoreMerged: Bool {
+        !mergedProgress.isExhausted || mergedPulls.count > mergedLimit
     }
 
     /// Cambia cuando la fila final de «Aprobadas» debe volver a pedir PR.
-    var approvalsTrigger: String { "\(approvalsGeneration)-\(approvalsLimit)-\(isLoading)" }
+    var mergedTrigger: String { "\(mergedGeneration)-\(mergedLimit)-\(isLoading)" }
 
     /// Para el scroll infinito: carga sin atarse a la vida de la vista.
-    func requestMoreApprovals() {
-        Task { await loadMoreApprovals() }
+    func requestMoreMerged() {
+        Task { await loadMoreMerged() }
     }
 
-    func loadMoreApprovals() async {
+    func loadMoreMerged() async {
         guard let token, !tokenRejected, let login,
-              hasMoreApprovals, !isLoadingApprovals, !isLoading,
+              hasMoreMerged, !isLoadingMerged, !isLoading,
               let settings = try? ConnectionSettings.load(),
               loadedRepository == settings.key else { return }
-        let generation = approvalsGeneration
-        let target = approvalsLimit + ApprovalSearch.pageSize
-        isLoadingApprovals = true
-        approvalsError = nil
+        let generation = mergedGeneration
+        let target = mergedLimit + MergedSearch.pageSize
+        let base = mergedBase
+        let author = mergedAuthor.login(currentUser: login)
+        isLoadingMerged = true
+        mergedError = nil
         defer {
-            if generation == approvalsGeneration { isLoadingApprovals = false }
+            if generation == mergedGeneration { isLoadingMerged = false }
+        }
+        let client = GitHubClient(token: token, baseURL: settings.baseURL)
+        if protectedBranchesRepository != settings.key {
+            protectedBranchesRepository = settings.key
+            // Solo sirve para el desplegable: si falla, se ofrecen las demás ramas.
+            protectedBranches = (try? await client.protectedBranches(
+                owner: settings.owner, repository: settings.repository
+            )) ?? []
+            guard generation == mergedGeneration else { return }
         }
         do {
-            let client = GitHubClient(token: token, baseURL: settings.baseURL)
-            while !approvalsProgress.isExhausted,
-                  approvalsProgress.visible(approvals.values, limit: target).count < target {
-                let result = try await client.approvals(
+            while !mergedProgress.isExhausted,
+                  mergedProgress.visible(mergedPulls.values, limit: target).count < target {
+                let result = try await client.mergedPullRequests(
                     owner: settings.owner, repository: settings.repository, login: login,
-                    before: approvalsProgress.searchBefore, skipping: approvalsProgress.seen
+                    base: base, author: author,
+                    before: mergedProgress.searchBefore, skipping: mergedProgress.seen
                 )
-                guard generation == approvalsGeneration else { return }
-                merge(approvals: result.items)
-                approvalsProgress.record(result.found, totalCount: result.totalCount)
+                guard generation == mergedGeneration else { return }
+                merge(merged: result.items)
+                mergedProgress.record(result.found, totalCount: result.totalCount)
             }
-            approvalsLimit = target
+            mergedLimit = target
         } catch {
-            guard generation == approvalsGeneration else { return }
+            guard generation == mergedGeneration else { return }
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
-            approvalsError = error.localizedDescription
-            approvalsErrorDetails = ErrorReport.details(for: error)
+            mergedError = error.localizedDescription
+            mergedErrorDetails = ErrorReport.details(for: error)
         }
     }
 
-    private func merge(approvals newItems: [PullRequestItem]) {
+    private func merge(merged newItems: [PullRequestItem]) {
         for item in newItems {
-            if let existing = approvals[item.id], existing.date >= item.date { continue }
-            approvals[item.id] = item
+            if let existing = mergedPulls[item.id], existing.date >= item.date { continue }
+            mergedPulls[item.id] = item
         }
     }
 
-    private func resetApprovals() {
-        approvalsGeneration += 1
-        approvals = [:]
-        approvalsLimit = 0
-        approvalsProgress = ApprovalSearch.Progress()
-        approvalsError = nil
-        isLoadingApprovals = false
+    private func resetMerged() {
+        mergedGeneration += 1
+        mergedPulls = [:]
+        mergedLimit = 0
+        mergedProgress = MergedSearch.Progress()
+        mergedError = nil
+        isLoadingMerged = false
     }
 
     func refresh() async {
@@ -1614,7 +1830,6 @@ final class ReviewDeskModel: ObservableObject {
         progress = nil
         defer {
             isLoading = false
-            isLoadingMorePullRequests = false
             progress = nil
         }
         let settings: ConnectionSettings
@@ -1633,7 +1848,11 @@ final class ReviewDeskModel: ObservableObject {
             commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
             mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
             approvedFilter = .approvedDefault
-            resetApprovals()
+            mergedBase = MergedSearch.defaultBaseBranch
+            mergedAuthor = .currentUser
+            protectedBranches = []
+            protectedBranchesRepository = nil
+            resetMerged()
         }
         if pullRequests.isEmpty { phase = .loading }
         do {
@@ -1645,8 +1864,8 @@ final class ReviewDeskModel: ObservableObject {
                     self?.show(partial: loaded, total: total, repository: configuredRepository)
                 }
             )
-            // Aprobadas no se pide aquí: se carga al abrir su pestaña.
-            resetApprovals()
+            // «Aprobadas (Merged)» no se pide aquí: se carga al abrir su pestaña.
+            resetMerged()
             login = result.login
             let rules = ReviewRules.load()
             pullRequests = result.items.map { $0.with(rules: rules) }
@@ -1672,7 +1891,6 @@ final class ReviewDeskModel: ObservableObject {
         pullRequests = (pullRequests.filter { !received.contains($0.id) } + items.map { $0.with(rules: rules) })
             .sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt }
         loadedRepository = repository
-        isLoadingMorePullRequests = true
         phase = .ready
     }
 
@@ -1877,7 +2095,7 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     case approvedNewestFirst
     case approvedOldestFirst
 
-    /// «Para revisar» y «Comentadas» no ordenan por fecha de aprobación.
+    /// Solo «Aprobadas (Merged)» ordena por fecha de merge (`approved…`).
     static let openOptions: [CandidateSortOrder] = [
         .createdOldestFirst, .createdNewestFirst, .updatedNewestFirst, .updatedOldestFirst
     ]
@@ -1890,8 +2108,8 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
         case .createdNewestFirst: "Creación: más recientes"
         case .updatedNewestFirst: "Actualización: más recientes"
         case .updatedOldestFirst: "Actualización: más antiguas"
-        case .approvedNewestFirst: "Aprobación: más recientes"
-        case .approvedOldestFirst: "Aprobación: más antiguas"
+        case .approvedNewestFirst: "Merge: más recientes"
+        case .approvedOldestFirst: "Merge: más antiguas"
         }
     }
 
@@ -2143,6 +2361,8 @@ struct PullRequestItem: Identifiable {
     let findings: PullRequestFindings?
     /// Mis hilos de review (comentarios en línea míos) y cuántos están aplicados.
     var myComments: PullRequestFindings? = nil
+    /// Logins con un approve vigente; solo se calcula para las PR abiertas.
+    var approvers: [String] = []
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -2159,8 +2379,61 @@ struct PullRequestItem: Identifiable {
         copy.rules = rules
         return copy
     }
-    var date: Date { approvalDate ?? pullRequest.createdAt }
+    /// En «Aprobadas (Merged)», la fecha de merge; en las abiertas, la de mi aprobación.
+    var date: Date { pullRequest.mergedAt ?? approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    /// Lo que le falta a la PR para estar en orden: conflictos, minors sin corregir
+    /// o comentarios míos sin aplicar. Vacío si no hay nada pendiente.
+    var pendingWork: [String] {
+        var pending: [String] = []
+        if hasConflicts { pending.append("tiene conflictos con la rama base") }
+        if let findings, !findings.isAllResolved {
+            pending.append("\(findings.total - findings.resolved) de \(findings.total) minors sin corregir")
+        }
+        if let myComments, !myComments.isAllResolved {
+            pending.append("\(myComments.total - myComments.resolved) de \(myComments.total) comentarios tuyos sin aplicar")
+        }
+        return pending
+    }
+    /// La aprobé y hay trabajo pendiente, o perdió mi aprobación: el icono de
+    /// «Approve» se muestra en naranja.
+    var approvalNeedsAttention: Bool {
+        switch myApprovalStatus {
+        case .approved: !pendingWork.isEmpty
+        case .lost: true
+        case .none: false
+        }
+    }
+    /// Por qué no tiene sentido aprobarla ahora, o nil si se puede aprobar.
+    /// Ya aprobada: no hace falta volver a aprobar (y si tiene trabajo pendiente,
+    /// tampoco). Con el approve perdido se puede volver a aprobar solo cuando
+    /// no queda nada pendiente.
+    var approveBlockedReason: String? {
+        let pending = pendingWork
+        if myApprovalStatus == .approved {
+            return pending.isEmpty
+                ? "Ya la aprobaste y está todo en orden"
+                : "Ya la aprobaste, pero esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
+        }
+        if !pending.isEmpty {
+            return "Esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
+        }
+        return nil
+    }
+    /// Tooltip del icono de «Approve».
+    var approvalHelpText: String? {
+        let pending = pendingWork
+        let detail = pending.isEmpty ? "" : "\n" + pending.map { "• \($0)" }.joined(separator: "\n")
+        switch myApprovalStatus {
+        case .approved where pending.isEmpty: return nil
+        case .approved: return "Esta PR tiene trabajo por hacer" + detail
+        case .lost:
+            return pending.isEmpty
+                ? "Perdió tu aprobación"
+                : "Perdió tu aprobación y tiene trabajo por hacer" + detail
+        case .none: return nil
+        }
+    }
     /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
     var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
     var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }
@@ -2315,22 +2588,41 @@ struct PullRequestItem: Identifiable {
         }?.url
     }
 
+    /// La última review con decisión (aprobar, pedir cambios o descartada) de `login`.
+    /// Un COMMENTED posterior no cambia la decisión.
+    private static func latestDecision(in reviews: [GitHubReview], by login: String) -> GitHubReview? {
+        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
+        let decisions = reviews.enumerated().filter { _, review in
+            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
+                && decisionStates.contains(review.state)
+        }
+        return decisions.max(by: { lhs, rhs in
+            let leftDate = lhs.element.submittedAt ?? .distantPast
+            let rightDate = rhs.element.submittedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate < rightDate }
+            return lhs.offset < rhs.offset
+        })?.element
+    }
+
+    /// Quién tiene la PR aprobada ahora (su última decisión es APPROVED), sin el
+    /// autor, ordenados por login. Igual que `myApprovalStatus`, un approve que
+    /// GitHub mantiene en APPROVED tras nuevos commits sigue contando.
+    static func currentApprovers(in reviews: [GitHubReview], excluding author: String) -> [String] {
+        var seen = Set<String>()
+        let logins = reviews.compactMap(\.user?.login).filter {
+            $0.caseInsensitiveCompare(author) != .orderedSame && seen.insert($0.lowercased()).inserted
+        }
+        return logins
+            .filter { latestDecision(in: reviews, by: $0)?.state == "APPROVED" }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     static func myApprovalStatus(
         in reviews: [GitHubReview],
         by login: String,
         currentHead: String?
     ) -> MyApprovalStatus {
-        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
-        let myDecisions = reviews.enumerated().filter { _, review in
-            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
-                && decisionStates.contains(review.state)
-        }
-        guard let latest = myDecisions.max(by: { lhs, rhs in
-            let leftDate = lhs.element.submittedAt ?? .distantPast
-            let rightDate = rhs.element.submittedAt ?? .distantPast
-            if leftDate != rightDate { return leftDate < rightDate }
-            return lhs.offset < rhs.offset
-        })?.element else {
+        guard let latest = latestDecision(in: reviews, by: login) else {
             return .none
         }
 
@@ -2403,6 +2695,10 @@ struct PullRequest: Decodable {
     let requestedReviewers: [GitHubUser]?
     var ciStatus: CIStatus?
     var ciError: String?
+    /// Solo en «Aprobadas (Merged)»: cuándo se mergeó, quién lo hizo y en qué rama.
+    var mergedAt: Date? = nil
+    var mergedBy: GitHubUser? = nil
+    var baseRefName: String? = nil
 }
 
 struct PullHead: Decodable { let sha: String }
@@ -2454,10 +2750,30 @@ struct GitHubComment: Decodable {
         self.createdAt = createdAt
     }
 }
-/// Búsqueda de PR revisadas por mí, de la actualizada más recientemente a la
-/// más antigua, en páginas de `pageSize`.
-enum ApprovalSearch {
+/// Autor elegido en «Aprobadas (Merged)».
+enum MergedAuthor: Hashable {
+    case currentUser
+    case all
+    case login(String)
+
+    /// Login que se busca, o nil para todos los autores.
+    func login(currentUser: String) -> String? {
+        switch self {
+        case .currentUser: currentUser
+        case .all: nil
+        case .login(let login): login
+        }
+    }
+}
+
+struct GitHubBranch: Decodable { let name: String }
+
+/// Búsqueda de PR mergeadas en una rama, de la actualizada más recientemente a
+/// la más antigua, en páginas de `pageSize`.
+enum MergedSearch {
     static let pageSize = 10
+    /// Rama base que se muestra al abrir la pestaña.
+    static let defaultBaseBranch = "develop"
 
     /// Hasta dónde ha llegado la búsqueda. Pagina por fecha de actualización y
     /// no por número de página, así no la corta el tope de 1000 resultados.
@@ -2477,18 +2793,21 @@ enum ApprovalSearch {
             isExhausted = totalCount <= found.count || seen.count == previousCount
         }
 
-        /// Las `limit` aprobaciones más recientes que ya son definitivas. Una
-        /// review actualiza la PR, así que lo que falta por buscar solo puede
-        /// tener aprobaciones anteriores a `oldestUpdate`.
+        /// Las `limit` PR mergeadas más recientes que ya son definitivas. El merge
+        /// actualiza la PR, así que lo que falta por buscar solo puede haberse
+        /// mergeado antes de `oldestUpdate`.
         func visible(_ items: some Sequence<PullRequestItem>, limit: Int) -> [PullRequestItem] {
             let cutoff = isExhausted ? .distantPast : (oldestUpdate ?? .distantFuture)
             return Array(items.filter { $0.date >= cutoff }.sorted { $0.date > $1.date }.prefix(limit))
         }
     }
 
-    static func query(owner: String, repository: String, login: String, before: Date?) -> String {
+    /// `author` nil busca las de todos los autores.
+    static func query(owner: String, repository: String, base: String, author: String?, before: Date?) -> String {
         // `Progress` necesita las más recientes primero: en GraphQL el orden va en la búsqueda.
-        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "reviewed-by:\(login)", "sort:updated-desc"]
+        var terms = ["is:pr", "is:merged", "repo:\(owner)/\(repository)", "base:\(quoted(base))"]
+        if let author { terms.append("author:\(author)") }
+        terms.append("sort:updated-desc")
         if let before { terms.append("updated:<\(format(before))") }
         return terms.joined(separator: " ")
     }
@@ -2500,6 +2819,11 @@ enum ApprovalSearch {
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
         return formatter.string(from: date)
+    }
+
+    /// Entre comillas si la rama lleva caracteres que la búsqueda partiría.
+    static func quoted(_ branch: String) -> String {
+        branch.contains(where: { $0.isWhitespace || $0 == ":" }) ? "\"\(branch)\"" : branch
     }
 
     static func startOfMonth(_ date: Date, calendar: Calendar = .current) -> Date {
@@ -2605,6 +2929,10 @@ struct GraphQLPullRequest: Decodable {
     let comments: GraphQLConnection<Comment>?
     let reviewThreads: GraphQLConnection<Thread>?
     let commits: GraphQLConnection<CommitNode>?
+    /// Solo los pide la búsqueda de mergeadas (`mergedPullRequestsQuery`).
+    let mergedAt: Date?
+    let mergedBy: GraphQLActor?
+    let baseRefName: String?
 
     /// `statusCheckRollup` junta commit statuses y check runs.
     static func ciStatus(rollupState: String?) -> CIStatus? {
@@ -2648,7 +2976,10 @@ struct GraphQLPullRequest: Decodable {
             requestedReviewers: reviewRequests?.items.compactMap { request in
                 request.requestedReviewer?.login.map { GitHubUser(login: $0, type: "User") }
             },
-            ciStatus: Self.ciStatus(rollupState: rollupState)
+            ciStatus: Self.ciStatus(rollupState: rollupState),
+            mergedAt: mergedAt,
+            mergedBy: mergedBy?.user,
+            baseRefName: baseRefName
         )
     }
 
@@ -2752,8 +3083,9 @@ struct GraphQLSearchResponse: Decodable {
 }
 
 extension PullRequestItem {
-    /// Fila de Aprobadas: nil si `login` nunca aprobó la PR.
-    static func approved(
+    /// Fila de «Aprobadas (Merged)»: cualquier PR mergeada, la haya aprobado
+    /// `login` o no (la columna «Approve» indica si la aprobó).
+    static func merged(
         pull: PullRequest,
         repository: String,
         login: String,
@@ -2761,10 +3093,8 @@ extension PullRequestItem {
         issueComments: [GitHubComment],
         inlineComments: [GitHubComment],
         threads: [ReviewThreadInfo]
-    ) -> PullRequestItem? {
-        guard let approvalDate = latestRecentApproval(in: reviews, by: login, since: .distantPast) else {
-            return nil
-        }
+    ) -> PullRequestItem {
+        let approvalDate = latestRecentApproval(in: reviews, by: login, since: .distantPast)
         return PullRequestItem(
             pullRequest: pull,
             repository: repository,
@@ -2858,6 +3188,7 @@ extension PullRequestItem {
             myApprovalStatus: approvalStatus,
             findings: findings,
             myComments: myComments,
+            approvers: currentApprovers(in: pullReviews, excluding: pull.user.login),
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
@@ -2993,7 +3324,7 @@ private struct GitHubClient: Sendable {
     /// comentarios e hilos (con `isResolved`).
     static let activityFragment = """
     fragment Activity on PullRequest {
-      number title state createdAt updatedAt url isDraft
+      number title state createdAt updatedAt url isDraft baseRefName
       author { login __typename }
       labels(first: 100) { nodes { name } }
       milestone { title }
@@ -3044,13 +3375,13 @@ private struct GitHubClient: Sendable {
     """ + activityFragment }
 
     /// Consulta GraphQL de solo lectura: una página de `pageSize`
-    /// PR de la búsqueda de revisadas por mí (`ApprovalSearch.query`), con su
-    /// actividad. Se pagina con `updated:<` en la búsqueda, no con cursor.
-    static func reviewedPullRequestsQuery(pageSize: Int) -> String { """
+    /// PR de la búsqueda de mergeadas (`MergedSearch.query`), con su actividad,
+    /// quién la mergeó y cuándo. Se pagina con `updated:<` en la búsqueda, no con cursor.
+    static func mergedPullRequestsQuery(pageSize: Int) -> String { """
     query($query: String!) {
       search(query: $query, type: ISSUE, first: \(pageSize)) {
         issueCount
-        nodes { ... on PullRequest { ...Activity } }
+        nodes { ... on PullRequest { ...Activity mergedAt mergedBy { login __typename } } }
       }
     }
     """ + activityFragment }
@@ -3246,48 +3577,58 @@ private struct GitHubClient: Sendable {
         return threads
     }
 
-    /// Una página de PR del repositorio con alguna review de `login`, actualizadas
-    /// antes de `before`. `items` trae las que `login` aprobó (sin las de
-    /// `skipping`) y `found`, todas las de la página, aprobadas o no.
-    func approvals(
+    /// Una página de PR mergeadas en `base` (de `author`, o de todos si es nil),
+    /// actualizadas antes de `before`. `items` trae las de la página sin las de
+    /// `skipping` y `found`, todas las de la página.
+    func mergedPullRequests(
         owner: String,
         repository: String,
         login: String,
+        base: String,
+        author: String?,
         before: Date?,
         skipping: Set<Int>
     ) async throws -> (items: [PullRequestItem], found: [(number: Int, updatedAt: Date)], totalCount: Int) {
-        let query = ApprovalSearch.query(owner: owner, repository: repository, login: login, before: before)
+        let query = MergedSearch.query(
+            owner: owner, repository: repository, base: base, author: author, before: before
+        )
         let fullName = "\(owner)/\(repository)"
-        let (page, _) = try await GraphQLPageSize.retryingOnTimeout(startingAt: ApprovalSearch.pageSize) { size in
-            try await search(Self.reviewedPullRequestsQuery(pageSize: size), variables: ["query": query])
+        let (page, _) = try await GraphQLPageSize.retryingOnTimeout(startingAt: MergedSearch.pageSize) { size in
+            try await search(Self.mergedPullRequestsQuery(pageSize: size), variables: ["query": query])
         }
 
         var items: [PullRequestItem] = []
         var incomplete: [PullRequest] = []
         for node in page.items where !skipping.contains(node.number) {
             if node.hasCompleteActivity {
-                if let item = PullRequestItem.approved(
+                items.append(PullRequestItem.merged(
                     pull: node.pullRequest, repository: fullName, login: login,
                     reviews: node.reviewList, issueComments: node.issueComments,
                     inlineComments: node.inlineComments, threads: node.threads
-                ) {
-                    items.append(item)
-                }
+                ))
             } else {
                 incomplete.append(node.pullRequest)
             }
         }
         // PR con más actividad de la que trae una página: se completan por REST.
-        items += try await forEachConcurrently(incomplete) { pull -> PullRequestItem? in
+        items += try await forEachConcurrently(incomplete) { pull in
             let activity = try await restActivity(of: pull.number, owner: owner, repository: repository)
-            return PullRequestItem.approved(
+            return PullRequestItem.merged(
                 pull: pull, repository: fullName, login: login,
                 reviews: activity.reviews, issueComments: activity.issueComments,
                 inlineComments: activity.inlineComments, threads: activity.threads
             )
-        }.compactMap { $0 }
+        }
         let found = page.items.map { (number: $0.number, updatedAt: $0.updatedAt ?? $0.createdAt) }
         return (items, found, page.totalCount ?? found.count)
+    }
+
+    /// Nombres de las ramas protegidas (REST, solo lectura).
+    func protectedBranches(owner: String, repository: String) async throws -> [String] {
+        let branches: [GitHubBranch] = try await getAllPages(
+            "/repos/\(owner)/\(repository)/branches?protected=true&per_page=100"
+        )
+        return branches.map(\.name)
     }
 
     private func search(
