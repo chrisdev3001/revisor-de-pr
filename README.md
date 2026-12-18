@@ -11,9 +11,9 @@ PR se delega al navegador predeterminado.
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y
   commits posteriores a reviews previas.
-- **Aprobadas (Merged)**: todas las PR mergeadas en una rama, agrupadas por mes de
-  merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece las
-  ramas protegidas y las bases de las PR conocidas) y el autor (por defecto tú, o
+- **Mergeadas**: todas las PR mergeadas en una rama, agrupadas por mes de
+  merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece solo
+  `develop` y las ramas `release/*`) y el autor (por defecto tú, o
   «Todos»); cambiar cualquiera de los dos vuelve a cargar la lista. La columna
   **Mergeado por** indica quién la mergeó, y **Approve** si la aprobaste tú. No se
   cargan hasta abrir la pestaña: entonces se traen las 10 más recientes y, al
@@ -75,7 +75,7 @@ Developer settings › Personal access tokens › Fine-grained tokens:
 
   | Permiso | Para qué lo usa la app |
   | --- | --- |
-  | **Pull requests** | PR abiertas, reviews, comentarios e hilos, y la búsqueda de Aprobadas |
+  | **Pull requests** | PR abiertas, reviews, comentarios e hilos, y la búsqueda de Mergeadas |
   | **Checks** | Check runs del CI (p. ej. GitHub Actions) |
   | **Commit statuses** | Commit statuses del CI |
   | **Metadata** | Obligatorio; GitHub lo añade solo |

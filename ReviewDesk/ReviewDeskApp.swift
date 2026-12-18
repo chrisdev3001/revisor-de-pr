@@ -346,7 +346,7 @@ enum ReviewSection: String, CaseIterable, Identifiable {
         case .commented: "Comentadas"
         case .mine: "Mis PR"
         case .candidates: "Para revisar"
-        case .approved: "Aprobadas (Merged)"
+        case .approved: "Mergeadas"
         }
     }
     var icon: String {
@@ -359,7 +359,7 @@ enum ReviewSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// «Aprobadas (Merged)»: las PR mergeadas en una rama (por defecto `develop`) de
+/// «Mergeadas»: las PR mergeadas en una rama (por defecto `develop`) de
 /// un autor (por defecto el usuario conectado), un apartado por mes de merge, del
 /// más reciente al más antiguo. No se pide nada hasta abrir la pestaña: la fila
 /// final carga 10 PR al hacerse visible, tanto la primera vez como al llegar al
@@ -477,7 +477,7 @@ private struct ApprovedList: View {
     }
 }
 
-/// Rama base y autor de «Aprobadas (Merged)». Los dos van en la búsqueda de
+/// Rama base y autor de «Mergeadas». Los dos van en la búsqueda de
 /// GitHub: cambiarlos vacía la lista y la vuelve a cargar.
 private struct MergedScopeBar: View {
     @EnvironmentObject private var model: ReviewDeskModel
@@ -857,7 +857,7 @@ private struct PullRequestTableHeader: View {
     var showsConflictsColumn = true
     /// En «Mis PR» la columna lista quién ha aprobado, y es más ancha.
     var showsApprovers = false
-    /// En «Aprobadas (Merged)»: quién mergeó la PR.
+    /// En «Mergeadas»: quién mergeó la PR.
     var showsMergedBy = false
 
     var body: some View {
@@ -898,14 +898,14 @@ private struct PullRequestRow: View {
     /// Solo se pinta junto con las columnas de estado; «Aprobadas» la oculta.
     var showsConflictsColumn: Bool = true
     var showsUpdatedDate: Bool = false
-    /// En «Aprobadas (Merged)», la fecha de merge mientras se ordene por ella.
+    /// En «Mergeadas», la fecha de merge mientras se ordene por ella.
     var showsApprovalDate: Bool = false
     var showsApproveButton: Bool = false
     /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
     var showsActionColumn: Bool = false
     /// En «Mis PR»: cuántos approves tiene la PR y de quién, en vez del mío.
     var showsApprovers: Bool = false
-    /// En «Aprobadas (Merged)»: columna con quién mergeó la PR.
+    /// En «Mergeadas»: columna con quién mergeó la PR.
     var showsMergedBy: Bool = false
     var highlightsVisited: Bool = false
 
@@ -1518,7 +1518,7 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var visitedPullRequests = Set(
         UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
     )
-    /// Rama base de «Aprobadas (Merged)». Cambiarla vuelve a cargar la lista.
+    /// Rama base de «Mergeadas». Cambiarla vuelve a cargar la lista.
     @Published var mergedBase = MergedSearch.defaultBaseBranch {
         didSet { if mergedBase != oldValue { resetMerged() } }
     }
@@ -1527,8 +1527,8 @@ final class ReviewDeskModel: ObservableObject {
         didSet { if mergedAuthor != oldValue { resetMerged() } }
     }
     /// Ramas protegidas del repositorio, para el desplegable de rama base.
-    @Published private(set) var protectedBranches: [String] = []
-    private var protectedBranchesRepository: String?
+    @Published private(set) var offeredBranches: [String] = []
+    private var offeredBranchesRepository: String?
     /// PR mergeadas encontradas hasta ahora, por número. Puede incluir más de
     /// las que se muestran (ver `loadedMerged`).
     @Published private(set) var mergedPulls: [Int: PullRequestItem] = [:]
@@ -1730,12 +1730,13 @@ final class ReviewDeskModel: ObservableObject {
 
     var currentLogin: String? { login }
 
-    /// Ramas que ofrece el desplegable: las protegidas, las bases de las PR
-    /// abiertas y de las mergeadas cargadas, `develop` y la elegida.
+    /// Ramas que ofrece el desplegable: solo `develop` y `release/*` (las del
+    /// repositorio y las bases de las PR conocidas), más la elegida.
     var mergedBranchOptions: [String] {
-        var names = Set(protectedBranches)
+        var names = Set(offeredBranches)
         names.formUnion(pullRequests.compactMap(\.pullRequest.baseRefName))
         names.formUnion(mergedPulls.values.compactMap(\.pullRequest.baseRefName))
+        names = names.filter(MergedSearch.isOfferedBranch)
         names.insert(MergedSearch.defaultBaseBranch)
         names.insert(mergedBase)
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -1758,7 +1759,7 @@ final class ReviewDeskModel: ObservableObject {
         mergedProgress.visible(mergedPulls.values, limit: mergedLimit)
     }
 
-    /// «Aprobadas (Merged)» agrupadas por mes de merge, del más reciente al más antiguo. El filtro
+    /// «Mergeadas» agrupadas por mes de merge, del más reciente al más antiguo. El filtro
     /// y el orden se aplican dentro de cada mes.
     var approvedMonths: [(month: Date, items: [PullRequestItem])] {
         let byMonth = Dictionary(grouping: loadedMerged) { MergedSearch.startOfMonth($0.date) }
@@ -1795,10 +1796,10 @@ final class ReviewDeskModel: ObservableObject {
             if generation == mergedGeneration { isLoadingMerged = false }
         }
         let client = GitHubClient(token: token, baseURL: settings.baseURL)
-        if protectedBranchesRepository != settings.key {
-            protectedBranchesRepository = settings.key
+        if offeredBranchesRepository != settings.key {
+            offeredBranchesRepository = settings.key
             // Solo sirve para el desplegable: si falla, se ofrecen las demás ramas.
-            protectedBranches = (try? await client.protectedBranches(
+            offeredBranches = (try? await client.offeredBranches(
                 owner: settings.owner, repository: settings.repository
             )) ?? []
             guard generation == mergedGeneration else { return }
@@ -1872,8 +1873,8 @@ final class ReviewDeskModel: ObservableObject {
             approvedFilter = .approvedDefault
             mergedBase = MergedSearch.defaultBaseBranch
             mergedAuthor = .currentUser
-            protectedBranches = []
-            protectedBranchesRepository = nil
+            offeredBranches = []
+            offeredBranchesRepository = nil
             resetMerged()
         }
         if pullRequests.isEmpty { phase = .loading }
@@ -1886,7 +1887,7 @@ final class ReviewDeskModel: ObservableObject {
                     self?.show(partial: loaded, total: total, repository: configuredRepository)
                 }
             )
-            // «Aprobadas (Merged)» no se pide aquí: se carga al abrir su pestaña.
+            // «Mergeadas» no se pide aquí: se carga al abrir su pestaña.
             resetMerged()
             login = result.login
             let rules = ReviewRules.load()
@@ -2117,7 +2118,7 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     case approvedNewestFirst
     case approvedOldestFirst
 
-    /// Solo «Aprobadas (Merged)» ordena por fecha de merge (`approved…`).
+    /// Solo «Mergeadas» ordena por fecha de merge (`approved…`).
     static let openOptions: [CandidateSortOrder] = [
         .createdOldestFirst, .createdNewestFirst, .updatedNewestFirst, .updatedOldestFirst
     ]
@@ -2403,7 +2404,7 @@ struct PullRequestItem: Identifiable {
         copy.rules = rules
         return copy
     }
-    /// En «Aprobadas (Merged)», la fecha de merge; en las abiertas, la de mi aprobación.
+    /// En «Mergeadas», la fecha de merge; en las abiertas, la de mi aprobación.
     var date: Date { pullRequest.mergedAt ?? approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
     /// Lo que le falta a la PR para estar en orden: conflictos, minors sin corregir
@@ -2719,7 +2720,7 @@ struct PullRequest: Decodable {
     let requestedReviewers: [GitHubUser]?
     var ciStatus: CIStatus?
     var ciError: String?
-    /// Solo en «Aprobadas (Merged)»: cuándo se mergeó, quién lo hizo y en qué rama.
+    /// Solo en «Mergeadas»: cuándo se mergeó, quién lo hizo y en qué rama.
     var mergedAt: Date? = nil
     var mergedBy: GitHubUser? = nil
     var baseRefName: String? = nil
@@ -2779,7 +2780,7 @@ struct GitHubComment: Decodable {
         self.createdAt = createdAt
     }
 }
-/// Autor elegido en «Aprobadas (Merged)».
+/// Autor elegido en «Mergeadas».
 enum MergedAuthor: Hashable {
     case currentUser
     case all
@@ -2803,6 +2804,11 @@ enum MergedSearch {
     static let pageSize = 10
     /// Rama base que se muestra al abrir la pestaña.
     static let defaultBaseBranch = "develop"
+
+    /// Solo `develop` y `release/*` se ofrecen en el selector de ramas.
+    static func isOfferedBranch(_ name: String) -> Bool {
+        name == defaultBaseBranch || (name.hasPrefix("release/") && name.count > "release/".count)
+    }
 
     /// Hasta dónde ha llegado la búsqueda. Pagina por fecha de actualización y
     /// no por número de página, así no la corta el tope de 1000 resultados.
@@ -3113,7 +3119,7 @@ struct GraphQLSearchResponse: Decodable {
 }
 
 extension PullRequestItem {
-    /// Fila de «Aprobadas (Merged)»: cualquier PR mergeada, la haya aprobado
+    /// Fila de «Mergeadas»: cualquier PR mergeada, la haya aprobado
     /// `login` o no (la columna «Approve» indica si la aprobó).
     static func merged(
         pull: PullRequest,
@@ -3659,12 +3665,12 @@ private struct GitHubClient: Sendable {
         return (items, found, page.totalCount ?? found.count)
     }
 
-    /// Nombres de las ramas protegidas (REST, solo lectura).
-    func protectedBranches(owner: String, repository: String) async throws -> [String] {
+    /// Nombres de las ramas `develop` y `release/*` del repositorio (REST, solo lectura).
+    func offeredBranches(owner: String, repository: String) async throws -> [String] {
         let branches: [GitHubBranch] = try await getAllPages(
-            "/repos/\(owner)/\(repository)/branches?protected=true&per_page=100"
+            "/repos/\(owner)/\(repository)/branches?per_page=100"
         )
-        return branches.map(\.name)
+        return branches.map(\.name).filter(MergedSearch.isOfferedBranch)
     }
 
     private func search(

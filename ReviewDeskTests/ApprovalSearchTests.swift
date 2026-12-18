@@ -32,6 +32,15 @@ final class ApprovalSearchTests: XCTestCase {
         XCTAssertEqual(MergedSearch.defaultBaseBranch, "develop")
     }
 
+    func testOnlyDevelopAndReleaseBranchesAreOffered() {
+        XCTAssertTrue(MergedSearch.isOfferedBranch("develop"))
+        XCTAssertTrue(MergedSearch.isOfferedBranch("release/1.2"))
+        XCTAssertFalse(MergedSearch.isOfferedBranch("release/"))
+        XCTAssertFalse(MergedSearch.isOfferedBranch("release"))
+        XCTAssertFalse(MergedSearch.isOfferedBranch("main"))
+        XCTAssertFalse(MergedSearch.isOfferedBranch("feature/release/x"))
+    }
+
     func testABranchWithSpacesOrColonsIsQuoted() {
         XCTAssertEqual(MergedSearch.quoted("release/2.0"), "release/2.0")
         XCTAssertEqual(MergedSearch.quoted("hot fix"), "\"hot fix\"")
