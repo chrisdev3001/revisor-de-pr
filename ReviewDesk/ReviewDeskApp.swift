@@ -68,15 +68,6 @@ struct ReviewDeskView: View {
             VStack(spacing: 0) {
                 sectionContent
             }
-            .overlay {
-                // Aparece en cuanto se pulsa «Actualizar», antes de que llegue el
-                // primer lote, para que se vea que la app está trabajando.
-                if model.isLoading {
-                    RefreshingOverlay()
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: model.isLoading)
             .safeAreaInset(edge: .top) {
                 if !model.isLoading, let error = model.errorMessage, !model.pullRequests.isEmpty {
                     HStack(spacing: 8) {
@@ -102,6 +93,7 @@ struct ReviewDeskView: View {
                     } label: {
                         Label("Ajustes", systemImage: "gearshape")
                     }
+                    .disabled(model.isLoading)
                     Button {
                         Task { await model.refresh() }
                     } label: {
@@ -111,6 +103,15 @@ struct ReviewDeskView: View {
                 }
             }
         }
+        .overlay {
+            // Aparece en cuanto se pulsa «Actualizar», antes de que llegue el
+            // primer lote, y bloquea toda la ventana mientras dura la carga.
+            if model.isLoading {
+                RefreshingOverlay()
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.isLoading)
         .sheet(isPresented: $showingSettings) {
             SettingsView()
                 .environmentObject(model)
@@ -281,14 +282,14 @@ private struct ErrorDetailsButton: View {
     }
 }
 
-/// Atenúa la lista mientras se refresca y muestra en el centro una tarjeta con
-/// el spinner y el progreso. No bloquea: la lista sigue respondiendo debajo.
+/// Oscurece la ventana mientras se refresca y muestra en el centro una tarjeta
+/// con el spinner y el progreso. Bloquea los clics en toda la app.
 private struct RefreshingOverlay: View {
     @EnvironmentObject private var model: ReviewDeskModel
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.12)
+            Color.black.opacity(0.35)
             LoadingCard(
                 title: model.loadingTitle,
                 detail: model.progressText,
@@ -298,7 +299,8 @@ private struct RefreshingOverlay: View {
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
             .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
         }
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .onTapGesture {}
     }
 }
 
