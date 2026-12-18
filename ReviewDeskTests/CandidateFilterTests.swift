@@ -87,6 +87,33 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertNil(PullRequestItem.latestRecentApproval(in: [recent], by: "myuser", since: .now))
     }
 
+    func testCurrentApproversKeepsOnlyReviewersWhoseLatestDecisionIsApproval() {
+        func review(_ login: String, _ state: String, _ time: TimeInterval) -> GitHubReview {
+            GitHubReview(
+                user: GitHubUser(login: login, type: "User"), state: state,
+                submittedAt: Date(timeIntervalSince1970: time), commitId: "head-1"
+            )
+        }
+        let reviews = [
+            review("zoe", "APPROVED", 1_000),
+            review("zoe", "COMMENTED", 2_000),        // un comentario no quita el approve
+            review("Ana", "APPROVED", 1_000),
+            review("ana", "APPROVED", 3_000),         // mismo usuario, se cuenta una vez
+            review("bob", "APPROVED", 1_000),
+            review("bob", "DISMISSED", 2_000),        // approve perdido
+            review("carl", "APPROVED", 1_000),
+            review("carl", "CHANGES_REQUESTED", 2_000),
+            review("myuser", "COMMENTED", 1_000),     // el autor respondiendo
+            review("dan", "COMMENTED", 1_000)
+        ]
+
+        XCTAssertEqual(
+            PullRequestItem.currentApprovers(in: reviews, excluding: "myuser"),
+            ["Ana", "zoe"]
+        )
+        XCTAssertEqual(PullRequestItem.currentApprovers(in: [], excluding: "myuser"), [])
+    }
+
     func testMyApprovalStatusTracksActiveLostDismissedAndReapprovedStates() {
         let me = GitHubUser(login: "myuser", type: "User")
         let t1 = Date(timeIntervalSince1970: 1_000)

@@ -176,7 +176,7 @@ struct ReviewDeskView: View {
                     let showStatusColumns = !isCandidates
                     let showsUpdated = currentFilter.sortOrder.usesUpdatedDate
                     if showStatusColumns {
-                        PullRequestTableHeader(showsActionColumn: !isMine)
+                        PullRequestTableHeader(showsActionColumn: !isMine, showsApprovers: isMine)
                         Divider()
                     }
                     if selection == .commented && currentFilter.prioritizeLostApproval {
@@ -234,6 +234,7 @@ struct ReviewDeskView: View {
                                 // Una PR propia no se puede aprobar.
                                 showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
                                 showsActionColumn: !isMine,
+                                showsApprovers: isMine,
                                 highlightsVisited: isCandidates
                             )
                         }
@@ -767,6 +768,8 @@ enum PullRequestReviewURL {
 private struct PullRequestTableHeader: View {
     var showsActionColumn = true
     var showsConflictsColumn = true
+    /// En «Mis PR» la columna lista quién ha aprobado, y es más ancha.
+    var showsApprovers = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -781,7 +784,7 @@ private struct PullRequestTableHeader: View {
                     .frame(width: 108, alignment: .leading)
             }
             Text("Approve")
-                .frame(width: 60, alignment: .center)
+                .frame(width: showsApprovers ? ApproversView.width : 60, alignment: .center)
             if showsActionColumn {
                 Text("Acción")
                     .frame(width: 88, alignment: .center)
@@ -807,6 +810,8 @@ private struct PullRequestRow: View {
     var showsApproveButton: Bool = false
     /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
     var showsActionColumn: Bool = false
+    /// En «Mis PR»: cuántos approves tiene la PR y de quién, en vez del mío.
+    var showsApprovers: Bool = false
     var highlightsVisited: Bool = false
 
     private var isVisited: Bool {
@@ -962,27 +967,31 @@ private struct PullRequestRow: View {
                         .help(status.help)
                 }
 
-                Color.clear
-                    .frame(width: 60, height: 24)
-                    .overlay {
-                        switch item.myApprovalStatus {
-                        case .approved:
-                            // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
-                            // «Aprobadas», que busca solo PR mergeadas.
-                            let isMerged = item.pullRequest.state != "open"
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(isMerged ? .purple : .green)
-                                .help(isMerged
-                                    ? "Aprobada por ti · Merged"
-                                    : "Aprobada por ti (pendiente de merge)")
-                        case .lost:
-                            Image(systemName: "checkmark.circle.badge.xmark")
-                                .foregroundStyle(.orange)
-                                .help("Perdió tu aprobación")
-                        case .none:
-                            EmptyView()
+                if showsApprovers {
+                    ApproversView(approvers: item.approvers)
+                } else {
+                    Color.clear
+                        .frame(width: 60, height: 24)
+                        .overlay {
+                            switch item.myApprovalStatus {
+                            case .approved:
+                                // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
+                                // «Aprobadas», que busca solo PR mergeadas.
+                                let isMerged = item.pullRequest.state != "open"
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(isMerged ? .purple : .green)
+                                    .help(isMerged
+                                        ? "Aprobada por ti · Merged"
+                                        : "Aprobada por ti (pendiente de merge)")
+                            case .lost:
+                                Image(systemName: "checkmark.circle.badge.xmark")
+                                    .foregroundStyle(.orange)
+                                    .help("Perdió tu aprobación")
+                            case .none:
+                                EmptyView()
+                            }
                         }
-                    }
+                }
             }
 
             if showsActionColumn {
@@ -1019,6 +1028,44 @@ private struct PullRequestRow: View {
         .onTapGesture {
             if isVisited { model.unmarkVisited(item.pullRequest.htmlUrl) }
         }
+    }
+}
+
+/// Un icono de «like» por cada approve vigente, con su autor en el tooltip.
+/// Si no caben, el resto se resume en «+N», con sus logins en el tooltip.
+private struct ApproversView: View {
+    static let width: CGFloat = 110
+    private static let maxIcons = 4
+    let approvers: [String]
+
+    var body: some View {
+        let shown = approvers.prefix(Self.maxIcons)
+        let rest = approvers.dropFirst(Self.maxIcons)
+        HStack(spacing: 4) {
+            if approvers.isEmpty {
+                Text("—")
+                    .foregroundStyle(.tertiary)
+                    .help("Sin approves todavía")
+            } else {
+                Text("\(approvers.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help(approvers.count == 1 ? "1 approve" : "\(approvers.count) approves")
+                ForEach(Array(shown), id: \.self) { login in
+                    Image(systemName: "hand.thumbsup.fill")
+                        .foregroundStyle(.green)
+                        .help("Aprobada por @\(login)")
+                        .accessibilityLabel("Aprobada por @\(login)")
+                }
+                if !rest.isEmpty {
+                    Text("+\(rest.count)")
+                        .foregroundStyle(.secondary)
+                        .help(rest.map { "@\($0)" }.joined(separator: ", "))
+                }
+            }
+        }
+        .font(.caption)
+        .frame(width: Self.width, height: 24, alignment: .center)
     }
 }
 
@@ -2143,6 +2190,8 @@ struct PullRequestItem: Identifiable {
     let findings: PullRequestFindings?
     /// Mis hilos de review (comentarios en línea míos) y cuántos están aplicados.
     var myComments: PullRequestFindings? = nil
+    /// Logins con un approve vigente; solo se calcula para las PR abiertas.
+    var approvers: [String] = []
     let approvalDate: Date?
     let humanReviewCount: Int
     let hasCurrentHeadReviewByMe: Bool
@@ -2315,22 +2364,41 @@ struct PullRequestItem: Identifiable {
         }?.url
     }
 
+    /// La última review con decisión (aprobar, pedir cambios o descartada) de `login`.
+    /// Un COMMENTED posterior no cambia la decisión.
+    private static func latestDecision(in reviews: [GitHubReview], by login: String) -> GitHubReview? {
+        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
+        let decisions = reviews.enumerated().filter { _, review in
+            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
+                && decisionStates.contains(review.state)
+        }
+        return decisions.max(by: { lhs, rhs in
+            let leftDate = lhs.element.submittedAt ?? .distantPast
+            let rightDate = rhs.element.submittedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate < rightDate }
+            return lhs.offset < rhs.offset
+        })?.element
+    }
+
+    /// Quién tiene la PR aprobada ahora (su última decisión es APPROVED), sin el
+    /// autor, ordenados por login. Igual que `myApprovalStatus`, un approve que
+    /// GitHub mantiene en APPROVED tras nuevos commits sigue contando.
+    static func currentApprovers(in reviews: [GitHubReview], excluding author: String) -> [String] {
+        var seen = Set<String>()
+        let logins = reviews.compactMap(\.user?.login).filter {
+            $0.caseInsensitiveCompare(author) != .orderedSame && seen.insert($0.lowercased()).inserted
+        }
+        return logins
+            .filter { latestDecision(in: reviews, by: $0)?.state == "APPROVED" }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     static func myApprovalStatus(
         in reviews: [GitHubReview],
         by login: String,
         currentHead: String?
     ) -> MyApprovalStatus {
-        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
-        let myDecisions = reviews.enumerated().filter { _, review in
-            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
-                && decisionStates.contains(review.state)
-        }
-        guard let latest = myDecisions.max(by: { lhs, rhs in
-            let leftDate = lhs.element.submittedAt ?? .distantPast
-            let rightDate = rhs.element.submittedAt ?? .distantPast
-            if leftDate != rightDate { return leftDate < rightDate }
-            return lhs.offset < rhs.offset
-        })?.element else {
+        guard let latest = latestDecision(in: reviews, by: login) else {
             return .none
         }
 
@@ -2858,6 +2926,7 @@ extension PullRequestItem {
             myApprovalStatus: approvalStatus,
             findings: findings,
             myComments: myComments,
+            approvers: currentApprovers(in: pullReviews, excluding: pull.user.login),
             approvalDate: approvalDate,
             humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
