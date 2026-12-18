@@ -241,6 +241,8 @@ struct ReviewDeskView: View {
                     }
                 }
             }
+            // Ancla filtros y tabla arriba aunque no haya filas que llenen la altura.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
