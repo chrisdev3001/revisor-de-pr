@@ -7,7 +7,7 @@ Mejoras pendientes para Review Desk. Se harán de a poco, un commit por cada una
 Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 
 - [ ] **Un solo repo a la vez.** Casi todas las demás cubren varios repos u organizaciones.
-- [ ] **No avisa.** No tiene barra de menús ni notificaciones, así que hay que abrirla. Las apps de barra de menús ganan en esto. Una opción: un ícono en la barra de menús con el número de candidatos.
+- [ ] **No avisa.** No tiene barra de menús ni notificaciones, así que hay que abrirla. Las apps de barra de menús ganan en esto. Una opción: un ícono en la barra de menús con el número de candidatos. Plan detallado en «Notificaciones de cambios», más abajo.
 - [x] **El CI puede quedar incompleto.** Resuelto con `statusCheckRollup` (opción 1 de rendimiento), que junta commit statuses y check runs.
 - [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 10 PR (opción 1 de «Rendimiento»). Las Aprobadas también usan GraphQL: una búsqueda por cada tanda de 10 PR, al abrir su pestaña.
 - [ ] **Cuesta distribuirla.** Está firmada ad hoc y no está notarizada, así que otra persona no puede instalarla sin fricción. Hace falta firma Developer ID y notarización.
@@ -40,3 +40,43 @@ De más a menos impacto:
 ### Nota sobre GraphQL y la regla de «solo GET»
 
 Resuelta: el CLAUDE.md y el README ya dicen que la app solo lee. REST solo con `GET`, y GraphQL solo con consultas, nunca mutations.
+
+## Notificaciones de cambios
+
+Objetivo: una alerta de macOS cuando una PR mía o una que comenté tiene cambios. Hoy la app solo se actualiza a mano (`model.refresh()`). Hacerlo en tres commits:
+
+1. [ ] **Actualización automática.**
+   - Un `Task` en `ReviewDeskModel` que llame a `refresh()` cada N minutos (5 por defecto, ajustable en Ajustes).
+   - Para seguir avisando con la ventana cerrada: `applicationShouldTerminateAfterLastWindowClosed` devuelve `false` y, opcionalmente, un `MenuBarExtra` con un contador.
+   - Coste: unas pocas consultas GraphQL de 10 PR cada 5 minutos, muy por debajo del límite de puntos.
+
+2. [ ] **Detectar cambios comparando con la carga anterior.**
+   - Guardar una foto mínima de cada PR de **Comentadas** y **Mis PR** (en `UserDefaults` o en un JSON en Application Support, para que sobreviva a reinicios):
+
+     ```swift
+     struct PullRequestSnapshot: Codable {
+         let headSha: String
+         let reviewIds: Set<Int>        // reviews de otros
+         let commentIds: Set<Int>       // comentarios de otros
+         let unresolvedThreads: Int
+         let ciState: String?
+         let mergeableState: String?
+     }
+     ```
+
+   - Una función pura `PullRequestChange.diff(old:new:me:)` devuelve la lista de cambios:
+     - **Mis PR**: nueva review (aprobada o con cambios pedidos), nuevo comentario, el CI pasa a fallido, aparece un conflicto (`dirty`), o se mergea o se cierra.
+     - **Comentadas**: commits nuevos (cambia el `headSha`: toca re-review), respuestas en los hilos, nuevas reviews.
+   - La primera carga solo guarda la foto y no avisa de nada.
+   - Lo que hago yo (mis comentarios y reviews) no cuenta como cambio.
+   - Tests con XCTest, como `CandidateFilterTests`.
+
+3. [ ] **Mostrar la alerta.**
+   - `UserNotifications` (`UNUserNotificationCenter`): pedir permiso una vez; no requiere ningún entitlement nuevo.
+   - Una notificación por PR que resuma sus cambios, por ejemplo «#123 Refactor login: 2 comentarios nuevos · CI fallido». Si hay más de 3 PR con cambios, una sola notificación agrupada.
+   - `userInfo` lleva la URL de la PR: al pulsar la notificación se abre en el navegador.
+   - Opcional: un badge en el Dock (`NSApp.dockTile.badgeLabel`) y un punto en la fila con cambios sin ver, que se quita al abrir la PR.
+
+La app sigue siendo de solo lectura: no envía nada nuevo a GitHub.
+
+Descartado: la API `/notifications` de GitHub. Pide el scope `notifications`, no funciona con tokens fine-grained y mezcla todos los repos, con menos control sobre qué cuenta como «cambio».
