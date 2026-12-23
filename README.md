@@ -56,6 +56,13 @@ mover la lista. El intervalo se elige en **Ajustes** (10 minutos por defecto, o
 si GitHub indica un límite de peticiones, espera a que se restablezca. Mergeadas
 solo se actualiza con **Actualizar**.
 
+El icono de la barra de menús dice cuántas PR hay en Para revisar, y su menú abre
+cada pestaña aunque la ventana esté cerrada. En **Ajustes** se puede ocultar, y
+también activar **Avisar de novedades** (desactivado por defecto; macOS pide
+permiso): tras cada actualización automática avisa de las PR nuevas para revisar,
+de los commits nuevos en las que ya revisaste y de las tuyas listas para mergear,
+una sola vez por novedad. La app tiene que estar abierta, aunque sea sin ventana.
+
 Atajos, también en la barra de menús: **⌘R** actualiza, **⌘1** a **⌘4** cambian de
 pestaña (en el orden de la barra lateral) y **⌘,** abre Ajustes.
 

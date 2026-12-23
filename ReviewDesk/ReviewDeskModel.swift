@@ -29,6 +29,9 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var backgroundError: String?
     /// Emite justo antes de que una actualización automática cambie las PR.
     let backgroundWillChange = PassthroughSubject<Void, Never>()
+    /// Muestra un aviso; la app pone aquí las notificaciones de macOS.
+    var notify: (ReviewNotice) -> Void = { _ in }
+    private var news = ReviewNews()
     private var autoRefresh = AutoRefresh()
     private var backgroundTask: Task<Void, Never>?
     @Published private(set) var progress: (done: Int, total: Int)?
@@ -242,6 +245,7 @@ final class ReviewDeskModel: ObservableObject {
         do {
             try KeychainTokenStore.delete()
             backgroundTask?.cancel()
+            news = ReviewNews()
             token = nil
             hasStoredToken = false
             tokenRejected = false
@@ -470,6 +474,7 @@ final class ReviewDeskModel: ObservableObject {
         let configuredRepository = settings.key
         if let loadedRepository, loadedRepository != configuredRepository {
             pullRequests = []
+            news = ReviewNews()
             lastUpdated = nil
             offeredBranches = []
             offeredBranchesRepository = nil
@@ -491,6 +496,7 @@ final class ReviewDeskModel: ObservableObject {
             login = result.login
             let rules = ReviewRules.load(from: defaults)
             pullRequests = result.items.map { $0.with(rules: rules) }
+            news.markSeen(pullRequests)
             reconcileCandidateFilter()
             loadedRepository = configuredRepository
             lastUpdated = .now
@@ -536,6 +542,9 @@ final class ReviewDeskModel: ObservableObject {
             lastUpdated = now
             backgroundError = nil
             autoRefresh.record(nil, at: now)
+            // Se apuntan aunque estén desactivados, para no avisar de golpe al activarlos.
+            let notices = news.take(from: pullRequests)
+            if defaults.bool(forKey: SettingsKey.sendsNotifications) { notices.forEach(notify) }
         } catch {
             guard !Task.isCancelled else { return }
             backgroundError = error.localizedDescription
@@ -592,6 +601,8 @@ final class ReviewDeskModel: ObservableObject {
         let rules = ReviewRules.load(from: defaults)
         guard pullRequests.contains(where: { $0.rules != rules }) else { return }
         pullRequests = pullRequests.map { $0.with(rules: rules) }
+        // Las que aparecen por cambiar una regla no son novedades.
+        news.markSeen(pullRequests)
         reconcileCandidateFilter()
     }
 }

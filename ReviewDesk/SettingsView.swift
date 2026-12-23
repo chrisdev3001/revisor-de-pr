@@ -15,7 +15,10 @@ struct SettingsView: View {
             }
             ConnectionForm(onConnected: { dismiss() })
             Divider()
-            AutoRefreshPicker()
+            VStack(alignment: .leading, spacing: 8) {
+                AutoRefreshPicker()
+                NoticeToggles()
+            }
             Divider()
             ReviewRulesForm()
             Divider()
@@ -38,6 +41,32 @@ private struct AutoRefreshPicker: View {
         }
         .fixedSize()
         .help("En segundo plano, sin bloquear la ventana. Mergeadas solo se actualiza con «Actualizar».")
+    }
+}
+
+private struct NoticeToggles: View {
+    @AppStorage(SettingsKey.showsMenuBarIcon) private var showsMenuBarIcon = true
+    @AppStorage(SettingsKey.sendsNotifications) private var sendsNotifications = false
+    @State private var isDenied = false
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Toggle("Icono en la barra de menús", isOn: $showsMenuBarIcon)
+            Toggle("Avisar de novedades", isOn: $sendsNotifications)
+                .help("Con cada actualización automática: PR nuevas para revisar, commits nuevos en las que ya revisaste y PR tuyas listas para mergear.")
+        }
+        .onChange(of: sendsNotifications) {
+            guard sendsNotifications else { return }
+            Task {
+                isDenied = !(await Notifier.requestPermission())
+                if isDenied { sendsNotifications = false }
+            }
+        }
+        if isDenied {
+            Text("macOS no permite los avisos de Review Desk. Actívalos en Ajustes del Sistema → Notificaciones.")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
     }
 }
 
@@ -86,7 +115,7 @@ private struct ReviewRequestTemplateForm: View {
                 .font(.headline)
             TextEditor(text: $template)
                 .font(.body)
-                .frame(height: 130)
+                .frame(height: 100)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
             HStack {
                 Text("\(ReviewRequestMessage.placeholder) se sustituye por los enlaces de tus PR (sin drafts). Si no lo pones, van al final.")

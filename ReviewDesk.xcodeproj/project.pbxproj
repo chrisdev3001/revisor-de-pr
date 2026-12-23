@@ -35,6 +35,10 @@
 		A100000000000000000001A1 /* AutoRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001A0 /* AutoRefresh.swift */; };
 		A100000000000000000001B1 /* ScrollAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001B0 /* ScrollAnchor.swift */; };
 		A100000000000000000001C1 /* AutoRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001C0 /* AutoRefreshTests.swift */; };
+		A100000000000000000001D1 /* ReviewNews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001D0 /* ReviewNews.swift */; };
+		A100000000000000000001E1 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001E0 /* Notifier.swift */; };
+		A100000000000000000001F1 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001F0 /* MenuBarView.swift */; };
+		A10000000000000000000201 /* ReviewNewsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000200 /* ReviewNewsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -78,6 +82,10 @@
 		A100000000000000000001A0 /* AutoRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRefresh.swift; sourceTree = "<group>"; };
 		A100000000000000000001B0 /* ScrollAnchor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollAnchor.swift; sourceTree = "<group>"; };
 		A100000000000000000001C0 /* AutoRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRefreshTests.swift; sourceTree = "<group>"; };
+		A100000000000000000001D0 /* ReviewNews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewNews.swift; sourceTree = "<group>"; };
+		A100000000000000000001E0 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
+		A100000000000000000001F0 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
+		A10000000000000000000200 /* ReviewNewsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewNewsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +130,9 @@
 				A10000000000000000000190 /* SavedFilters.swift */,
 				A100000000000000000001A0 /* AutoRefresh.swift */,
 				A100000000000000000001B0 /* ScrollAnchor.swift */,
+				A100000000000000000001D0 /* ReviewNews.swift */,
+				A100000000000000000001E0 /* Notifier.swift */,
+				A100000000000000000001F0 /* MenuBarView.swift */,
 			);
 			path = ReviewDesk;
 			sourceTree = "<group>";
@@ -136,6 +147,7 @@
 				A10000000000000000000070 /* GitHubClientTests.swift */,
 				A10000000000000000000180 /* ReviewDeskModelTests.swift */,
 				A100000000000000000001C0 /* AutoRefreshTests.swift */,
+				A10000000000000000000200 /* ReviewNewsTests.swift */,
 			);
 			path = ReviewDeskTests;
 			sourceTree = "<group>";
@@ -276,6 +288,9 @@
 				A10000000000000000000191 /* SavedFilters.swift in Sources */,
 				A100000000000000000001A1 /* AutoRefresh.swift in Sources */,
 				A100000000000000000001B1 /* ScrollAnchor.swift in Sources */,
+				A100000000000000000001D1 /* ReviewNews.swift in Sources */,
+				A100000000000000000001E1 /* Notifier.swift in Sources */,
+				A100000000000000000001F1 /* MenuBarView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -290,6 +305,7 @@
 				A10000000000000000000071 /* GitHubClientTests.swift in Sources */,
 				A10000000000000000000181 /* ReviewDeskModelTests.swift in Sources */,
 				A100000000000000000001C1 /* AutoRefreshTests.swift in Sources */,
+				A10000000000000000000201 /* ReviewNewsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

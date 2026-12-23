@@ -11,6 +11,8 @@ enum SettingsKey {
     static let blockingTitleTerms = "blockingTitleTerms"
     static let visitedPullRequests = "visitedPullRequests"
     static let autoRefreshMinutes = "autoRefreshMinutes"
+    static let showsMenuBarIcon = "showsMenuBarIcon"
+    static let sendsNotifications = "sendsNotifications"
     static let savedFilters = "savedFilters"
     static let reviewRequestTemplate = "reviewRequestTemplate"
 }

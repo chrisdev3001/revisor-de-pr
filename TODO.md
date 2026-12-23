@@ -39,7 +39,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 
 ### Fase 4: lo que ya estaba pendiente
 
-- [ ] **13. Barra de menús y notificaciones** («No avisa»). Necesita el punto 12.
+- [x] **13. Barra de menús y notificaciones** («No avisa»). Necesita el punto 12.
 - [ ] **14. Caché incremental** («Rendimiento», 2). Necesita el punto 2.
 - [ ] **15. ETag** («Rendimiento», 3). Las cargas principales ya van por GraphQL (`POST`), así que comprobar antes si compensa para las peticiones REST que quedan; si no, anotarlo aquí y descartarlo.
 - [ ] **16. Varios repos a la vez** («Un solo repo a la vez»). El más grande: necesita los puntos 2 y 3. Ojo: `PullRequestItem.id` es el número de la PR, que se repite entre repos.
@@ -49,7 +49,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 
 - [ ] **Un solo repo a la vez.** Casi todas las demás cubren varios repos u organizaciones.
-- [ ] **No avisa.** No tiene barra de menús ni notificaciones, así que hay que abrirla. Las apps de barra de menús ganan en esto. Una opción: un ícono en la barra de menús con el número de candidatos.
+- [x] **No avisa.** Resuelto con un icono en la barra de menús, con el número de candidatas, y notificaciones opcionales tras cada actualización automática.
 - [x] **El CI puede quedar incompleto.** Resuelto con `statusCheckRollup` (opción 1 de rendimiento), que junta commit statuses y check runs.
 - [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 10 PR (opción 1 de «Rendimiento»). Las Aprobadas también usan GraphQL: una búsqueda por cada tanda de 10 PR, al abrir su pestaña.
 - [ ] **Cuesta distribuirla.** Está firmada ad hoc y no está notarizada, así que otra persona no puede instalarla sin fricción. Hace falta firma Developer ID y notarización.

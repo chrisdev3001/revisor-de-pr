@@ -3,14 +3,28 @@ import SwiftUI
 
 @main
 struct ReviewDeskApp: App {
-    @StateObject private var model = ReviewDeskModel()
+    @StateObject private var model: ReviewDeskModel
+    @AppStorage(SettingsKey.showsMenuBarIcon) private var showsMenuBarIcon = true
+
+    init() {
+        let model = ReviewDeskModel()
+        _model = StateObject(wrappedValue: model)
+        // Los tests corren dentro de la app: sin notificaciones.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        model.notify = { Notifier.shared.post($0) }
+        Notifier.shared.start { kind in
+            model.section = kind.section
+            MainWindow.show()
+        }
+    }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MainWindow.id) {
             RootView()
                 .environmentObject(model)
                 .frame(minWidth: 960, minHeight: 540)
                 .background(MaximizedAtLaunch())
+                .modifier(MainWindowOpener())
                 // Aquí y no en `RootView`: su `Group` los repetiría en cada cambio de fase.
                 .onAppear { model.isWindowOpen = true }
                 .onDisappear {
@@ -23,6 +37,11 @@ struct ReviewDeskApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             ReviewDeskCommands(model: model)
+        }
+        MenuBarExtra(isInserted: $showsMenuBarIcon) {
+            MenuBarMenu(model: model)
+        } label: {
+            MenuBarLabel(model: model)
         }
     }
 }

@@ -253,6 +253,55 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertEqual(openPageCount, 2)
     }
 
+    func testOnlyTheBackgroundRefreshNotifiesAndOnlyIfEnabled() async {
+        let server = Server()
+        let model = model(server.reply)
+        var notices: [ReviewNotice] = []
+        model.notify = { notices.append($0) }
+        var moment = Date.now
+        func refreshLater() async {
+            moment = moment.addingTimeInterval(11 * 60)
+            await model.refreshInBackgroundIfDue(now: moment)
+        }
+        await model.refresh()
+
+        // Desactivados por defecto; al activarlos no se avisa de lo anterior.
+        server.pulls = [1, 2]
+        await refreshLater()
+        XCTAssertEqual(model.pullRequests.count, 2)
+        defaults.set(true, forKey: SettingsKey.sendsNotifications)
+        await refreshLater()
+        XCTAssertEqual(notices, [])
+
+        server.pulls = [1, 2, 3]
+        await refreshLater()
+        XCTAssertEqual(notices.map(\.title), ["Nueva PR para revisar"])
+        XCTAssertEqual(notices.first?.body.hasPrefix("#3 "), true)
+
+        // Lo que trae una carga manual ya está a la vista.
+        server.pulls = [1, 2, 3, 4]
+        await model.refresh()
+        await refreshLater()
+        XCTAssertEqual(notices.count, 1)
+    }
+
+    func testChangingTheRulesIsNotNews() async {
+        let server = Server()
+        let model = model(server.reply)
+        var notices: [ReviewNotice] = []
+        model.notify = { notices.append($0) }
+        defaults.set(true, forKey: SettingsKey.sendsNotifications)
+        defaults.set("ana", forKey: SettingsKey.ignoredAuthors)
+        await model.refresh()
+        XCTAssertEqual(model.count(in: .candidates), 0)
+
+        defaults.set("", forKey: SettingsKey.ignoredAuthors)
+        model.applyRules()
+        XCTAssertEqual(model.count(in: .candidates), 1)
+        await model.refreshInBackgroundIfDue(now: later)
+        XCTAssertEqual(notices, [])
+    }
+
     func testAFailedBackgroundRefreshKeepsTheData() async {
         let server = Server()
         let model = model(server.reply)
