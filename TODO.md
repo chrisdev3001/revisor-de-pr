@@ -2,6 +2,48 @@
 
 Mejoras pendientes para Review Desk. Se harán de a poco, un commit por cada una.
 
+## Plan de trabajo
+
+En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «Rendimiento» van al final (fase 4).
+
+### Fase 1: base segura
+
+- [ ] **1. CI con GitHub Actions.** Ejecutar los tests en cada push y PR, en un runner de macOS y sin firma.
+  - Hecho cuando: el workflow termina en verde en GitHub.
+- [ ] **2. Tests de carga con respuestas HTTP simuladas.** Hoy nada prueba `GitHubClient`. Inyectar la `URLSession` y simularla con `URLProtocol`, sin red real.
+  - Hecho cuando: hay tests de paginación, reintento con 5 PR tras un 502 o 504, 401, límite de peticiones y PR completadas por REST.
+- [ ] **3. Dividir `ReviewDeskApp.swift`** (unas 4.000 líneas) en vistas, modelo, cliente y lógica. Solo mover código, sin cambiar el comportamiento, y registrar cada archivo en `project.pbxproj`.
+  - Hecho cuando: compila, pasan los mismos tests y `CLAUDE.md` describe los archivos nuevos.
+
+### Fase 2: saber qué toca hacer
+
+- [ ] **4. Orden «Recomendadas» en «Para revisar».** `recommendationScore` solo desempata PR con la misma fecha, así que casi nunca influye. Ofrecerlo como un orden más; en empate, primero la más antigua.
+  - Hecho cuando: se puede elegir en el menú y hay tests del orden.
+- [ ] **5. «Te toca» en «Comentadas».** Marcar las PR con commits nuevos desde mi última review («Commits nuevos desde tu review») y poder ponerlas arriba. Comparar el `commitId` de mi última review con el head actual.
+  - Hecho cuando: hay tests con review sobre el head actual, sobre uno anterior y sin review (solo comentarios: no se marca, porque no se sabe).
+- [ ] **6. Estado de review en «Mis PR».** Mostrar quién pidió cambios, a quién se espera y si está «Lista para mergear». Una señal sin confirmar (CI, conflictos) nunca cuenta como lista.
+  - Hecho cuando: hay tests de cada estado.
+- [ ] **7. Reviews pedidas a mis equipos.** La consulta solo pide `... on User` en `requestedReviewer`; las peticiones a equipos (p. ej. por CODEOWNERS) no cuentan como pedidas a mí. Si falta permiso para leer los equipos, la carga debe seguir funcionando.
+  - Hecho cuando: hay tests con y sin permiso, y el README indica qué permiso necesita el token.
+
+### Fase 3: uso diario
+
+- [ ] **8. Atajos de teclado.** ⌘R actualiza, ⌘1 a ⌘4 cambian de pestaña y ⌘, abre Ajustes. Visibles en la barra de menús y desactivados mientras no apliquen.
+- [ ] **9. Contadores en la barra lateral.** Número de PR en Comentadas, Mis PR y Para revisar. Mergeadas no lleva, porque se carga por partes.
+- [ ] **10. Recordar filtros y orden** al cerrar la app, por pestaña. Al cambiar de repositorio se reinician, como ahora.
+  - Hecho cuando: hay tests de guardar, leer y de datos guardados no válidos.
+- [ ] **11. Explicar por qué una PR no aparece en «Para revisar».** Un resumen como «12 ocultas: 5 por CI, 4 por conflictos, 3 por reglas», con un solo motivo por PR. `isCandidate` debe usar esa misma lógica, para que no se contradigan.
+  - Hecho cuando: hay tests de cada motivo.
+- [ ] **12. Actualización automática en segundo plano.** Sin bloquear la ventana (el bloqueo queda para «Actualizar»), con intervalo configurable y opción de desactivarla. Si falla, conserva los datos; respeta los límites de GitHub.
+  - Hecho cuando: hay tests de cuándo toca actualizar y cuándo no.
+
+### Fase 4: lo que ya estaba pendiente
+
+- [ ] **13. Barra de menús y notificaciones** («No avisa»). Necesita el punto 12.
+- [ ] **14. Caché incremental** («Rendimiento», 2). Necesita el punto 2.
+- [ ] **15. ETag** («Rendimiento», 3). Las cargas principales ya van por GraphQL (`POST`), así que comprobar antes si compensa para las peticiones REST que quedan; si no, anotarlo aquí y descartarlo.
+- [ ] **16. Varios repos a la vez** («Un solo repo a la vez»). El más grande: necesita los puntos 2 y 3. Ojo: `PullRequestItem.id` es el número de la PR, que se repite entre repos.
+
 ## Debilidades frente a otras apps
 
 Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
@@ -34,8 +76,6 @@ De más a menos impacto:
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
 
 3. [ ] **Peticiones condicionales con ETag (`If-None-Match`).** Si nada cambió, GitHub responde 304 y esa respuesta no cuenta contra el rate limit. Ahorra cuota, pero no mucho tiempo, porque las peticiones se siguen haciendo.
-
-4. [ ] **Mostrar los resultados a medida que llegan**, en vez de esperar a que termine toda la carga. No baja el tiempo total, pero se siente más rápido.
 
 ### Nota sobre GraphQL y la regla de «solo GET»
 
