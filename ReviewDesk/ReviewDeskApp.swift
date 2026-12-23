@@ -998,6 +998,19 @@ private struct PullRequestRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Con la fila marcada, la zona del número también quita la marca.
+            .overlay(alignment: .trailing) {
+                if isVisited {
+                    Button {
+                        model.unmarkVisited(item.pullRequest.htmlUrl)
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: 64)
+                    .accessibilityHidden(true)
+                }
+            }
 
             if showStatusColumns {
                 HStack(spacing: 5) {
@@ -1144,14 +1157,20 @@ private struct PullRequestRow: View {
         }
         .padding(.vertical, 4)
         .padding(.horizontal, highlightsVisited ? 8 : 0)
-        .background(
-            isVisited ? Color.cyan.opacity(0.15) : .clear,
-            in: RoundedRectangle(cornerRadius: 6)
-        )
-        // Un click fuera de los botones de la fila quita la marca de visitada.
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if isVisited { model.unmarkVisited(item.pullRequest.htmlUrl) }
+        // Un click fuera de los botones de la fila quita la marca de visitada. Es un
+        // botón y no `onTapGesture`, que dentro de `List` pierde casi todos los clicks.
+        .background {
+            if isVisited {
+                Button {
+                    model.unmarkVisited(item.pullRequest.htmlUrl)
+                } label: {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.cyan.opacity(0.15))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Quitar la marca de visitada")
+            }
         }
     }
 }
