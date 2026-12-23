@@ -45,6 +45,9 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
 La barra lateral muestra cuántas PR hay en cada pestaña, sin contar los filtros
 activos. Mergeadas no lleva número porque se carga por partes.
 
+Cada pestaña recuerda sus filtros y su orden al cerrar la app. Al cambiar de
+repositorio vuelven a los valores por defecto.
+
 Atajos, también en la barra de menús: **⌘R** actualiza, **⌘1** a **⌘4** cambian de
 pestaña (en el orden de la barra lateral) y **⌘,** abre Ajustes.
 

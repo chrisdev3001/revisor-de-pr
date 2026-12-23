@@ -1,7 +1,7 @@
 import Foundation
 
 /// Autor elegido en «Mergeadas».
-enum MergedAuthor: Hashable {
+enum MergedAuthor: Hashable, Codable {
     case currentUser
     case all
     case login(String)

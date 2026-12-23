@@ -1,6 +1,6 @@
 import Foundation
 
-enum DraftFilter: String, CaseIterable, Identifiable {
+enum DraftFilter: String, CaseIterable, Identifiable, Codable {
     case readyOnly
     case draftOnly
     case all
@@ -15,13 +15,13 @@ enum DraftFilter: String, CaseIterable, Identifiable {
     }
 }
 
-enum MilestoneFilter: Hashable {
+enum MilestoneFilter: Hashable, Codable {
     case all
     case none
     case titled(String)
 }
 
-enum CandidateSortOrder: String, CaseIterable, Identifiable {
+enum CandidateSortOrder: String, CaseIterable, Identifiable, Codable {
     /// De mayor a menor `recommendationScore`; en empate, primero la más antigua.
     case recommended
     case createdOldestFirst
@@ -97,7 +97,9 @@ enum CommentedGroup: Int, CaseIterable, Identifiable {
     }
 }
 
-struct CandidateFilter: Equatable {
+struct CandidateFilter: Equatable, Codable {
+    static let mineDefault = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
+    static let commentedDefault = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
     static let approvedDefault = CandidateFilter(draftFilter: .all, sortOrder: .approvedNewestFirst)
 
     var author: String?

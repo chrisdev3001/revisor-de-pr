@@ -78,6 +78,89 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertNil(model.count(in: .approved))
     }
 
+    // MARK: Filtros guardados
+
+    /// Otro arranque de la app con los mismos ajustes.
+    private func relaunched() -> ReviewDeskModel { model(Self.onePull) }
+
+    func testEveryTabRemembersItsFiltersAndOrder() async {
+        let first = model(Self.onePull)
+        first.candidateFilter.sortOrder = .recommended
+        first.candidateFilter.titlePrefix = "[PROJ-"
+        first.commentedFilter.prioritizeMyTurn = true
+        first.commentedFilter.author = "ana"
+        first.mineFilter.milestone = .titled("v2")
+        first.mineFilter.draftFilter = .draftOnly
+        first.approvedFilter.sortOrder = .approvedOldestFirst
+        first.mergedBase = "release/2.0"
+        first.mergedAuthor = .login("ana")
+
+        let second = relaunched()
+
+        XCTAssertEqual(second.candidateFilter, first.candidateFilter)
+        XCTAssertEqual(second.commentedFilter, first.commentedFilter)
+        XCTAssertEqual(second.mineFilter, first.mineFilter)
+        XCTAssertEqual(second.approvedFilter, first.approvedFilter)
+        XCTAssertEqual(second.mergedBase, "release/2.0")
+        XCTAssertEqual(second.mergedAuthor, .login("ana"))
+        XCTAssertNotEqual(second.mineFilter, .mineDefault)
+
+        // Cargar el mismo repositorio no los borra.
+        second.commentedFilter.author = nil
+        second.mineFilter.milestone = .none
+        await second.refresh()
+        XCTAssertEqual(second.candidateFilter.titlePrefix, "[PROJ-")
+        XCTAssertEqual(second.mineFilter.milestone, .none)
+        XCTAssertEqual(second.mergedBase, "release/2.0")
+    }
+
+    func testChangingTheRepositoryResetsTheFilters() async {
+        let model = model(Self.onePull)
+        await model.refresh()
+        model.candidateFilter.titlePrefix = "algo"
+        model.mergedAuthor = .all
+
+        defaults.set("other", forKey: SettingsKey.repository)
+        await model.refresh()
+
+        XCTAssertEqual(model.candidateFilter, CandidateFilter())
+        XCTAssertEqual(model.mergedAuthor, .currentUser)
+        // Lo guardado ya es del repositorio nuevo.
+        defaults.set("project", forKey: SettingsKey.repository)
+        XCTAssertEqual(relaunched().candidateFilter, CandidateFilter())
+    }
+
+    func testTheFiltersOfAnotherRepositoryAreIgnoredAtLaunch() {
+        model(Self.onePull).candidateFilter.titlePrefix = "algo"
+        defaults.set("other", forKey: SettingsKey.repository)
+
+        XCTAssertEqual(relaunched().candidateFilter, CandidateFilter())
+    }
+
+    func testInvalidSavedFiltersFallBackToTheDefaults() throws {
+        let key = try ConnectionSettings.load(from: defaults).key
+        for invalid in ["", "no es JSON", "{}", #"{"repository":"\#(key)","mine":3}"#] {
+            defaults.set(Data(invalid.utf8), forKey: SettingsKey.savedFilters)
+            XCTAssertEqual(SavedFilters.load(for: key, from: defaults), SavedFilters(repository: key), invalid)
+        }
+        defaults.set("texto en vez de datos", forKey: SettingsKey.savedFilters)
+        XCTAssertEqual(SavedFilters.load(for: key, from: defaults), SavedFilters(repository: key))
+    }
+
+    func testASavedOrderThatTheTabDoesNotOfferIsReplaced() {
+        var saved = SavedFilters(repository: "r")
+        saved.mine.sortOrder = .recommended
+        saved.commented.sortOrder = .approvedNewestFirst
+        saved.candidates.sortOrder = .approvedNewestFirst
+        saved.approved.sortOrder = .recommended
+        saved.candidates.author = "ana"
+        saved.save(to: defaults)
+
+        var expected = SavedFilters(repository: "r")
+        expected.candidates.author = "ana"
+        XCTAssertEqual(SavedFilters.load(for: "r", from: defaults), expected)
+    }
+
     func testTheSectionShortcutsFollowTheSidebarOrder() {
         XCTAssertEqual(ReviewSection.allCases.map(\.shortcut.character), ["1", "2", "3", "4"])
     }

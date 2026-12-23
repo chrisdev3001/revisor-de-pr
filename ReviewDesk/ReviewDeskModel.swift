@@ -29,19 +29,27 @@ final class ReviewDeskModel: ObservableObject {
     }
     @Published private(set) var errorDetails: String?
     @Published private(set) var notice: String?
-    @Published var candidateFilter = CandidateFilter()
-    @Published var commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
-    @Published var mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
-    @Published var approvedFilter = CandidateFilter.approvedDefault
+    @Published var candidateFilter: CandidateFilter { didSet { saveFilters() } }
+    @Published var commentedFilter: CandidateFilter { didSet { saveFilters() } }
+    @Published var mineFilter: CandidateFilter { didSet { saveFilters() } }
+    @Published var approvedFilter: CandidateFilter { didSet { saveFilters() } }
+    /// Repositorio al que pertenecen los filtros, o nil si aún no hay ninguno.
+    private var filtersRepository: String?
     /// URL de las PR que ya he abierto desde la app, como los enlaces visitados.
     @Published private(set) var visitedPullRequests: Set<String>
     /// Rama base de «Mergeadas». Cambiarla vuelve a cargar la lista.
-    @Published var mergedBase = MergedSearch.defaultBaseBranch {
-        didSet { if mergedBase != oldValue { resetMerged() } }
+    @Published var mergedBase: String {
+        didSet {
+            if mergedBase != oldValue { resetMerged() }
+            saveFilters()
+        }
     }
     /// Autor de las PR mergeadas; por defecto, el usuario conectado.
-    @Published var mergedAuthor = MergedAuthor.currentUser {
-        didSet { if mergedAuthor != oldValue { resetMerged() } }
+    @Published var mergedAuthor: MergedAuthor {
+        didSet {
+            if mergedAuthor != oldValue { resetMerged() }
+            saveFilters()
+        }
     }
     /// Ramas protegidas del repositorio, para el desplegable de rama base.
     @Published private(set) var offeredBranches: [String] = []
@@ -77,6 +85,35 @@ final class ReviewDeskModel: ObservableObject {
         self.session = session
         self.token = token
         visitedPullRequests = Set(defaults.stringArray(forKey: SettingsKey.visitedPullRequests) ?? [])
+        filtersRepository = try? ConnectionSettings.load(from: defaults).key
+        let filters = SavedFilters.load(for: filtersRepository ?? "", from: defaults)
+        candidateFilter = filters.candidates
+        commentedFilter = filters.commented
+        mineFilter = filters.mine
+        approvedFilter = filters.approved
+        mergedBase = filters.mergedBase
+        mergedAuthor = filters.mergedAuthor
+    }
+
+    private func saveFilters() {
+        guard let filtersRepository else { return }
+        SavedFilters(
+            repository: filtersRepository,
+            mine: mineFilter, commented: commentedFilter, candidates: candidateFilter, approved: approvedFilter,
+            mergedBase: mergedBase, mergedAuthor: mergedAuthor
+        ).save(to: defaults)
+    }
+
+    /// Los filtros son de un repositorio: con otro vuelven a sus valores por defecto.
+    private func resetFilters(for repository: String) {
+        filtersRepository = repository
+        let filters = SavedFilters(repository: repository)
+        candidateFilter = filters.candidates
+        commentedFilter = filters.commented
+        mineFilter = filters.mine
+        approvedFilter = filters.approved
+        mergedBase = filters.mergedBase
+        mergedAuthor = filters.mergedAuthor
     }
 
     /// Los atajos del menú solo sirven con las PR a la vista y nada que las tape.
@@ -410,16 +447,11 @@ final class ReviewDeskModel: ObservableObject {
         if let loadedRepository, loadedRepository != configuredRepository {
             pullRequests = []
             lastUpdated = nil
-            candidateFilter = CandidateFilter()
-            commentedFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
-            mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
-            approvedFilter = .approvedDefault
-            mergedBase = MergedSearch.defaultBaseBranch
-            mergedAuthor = .currentUser
             offeredBranches = []
             offeredBranchesRepository = nil
             resetMerged()
         }
+        if filtersRepository != configuredRepository { resetFilters(for: configuredRepository) }
         if pullRequests.isEmpty { phase = .loading }
         do {
             let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
