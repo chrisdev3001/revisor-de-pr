@@ -41,12 +41,10 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 ### Fase 4: lo que ya estaba pendiente
 
 - [x] **13. Barra de menús y notificaciones** («No avisa»). Necesita el punto 12. (`f31896c`)
-- [ ] **14. Caché incremental** («Rendimiento», 2). Necesita el punto 2.
-  - **Pendiente de aprobar el plan:** una consulta ligera de todas las PR (CI, conflictos, reviews solicitadas, último commit, `updatedAt` y estado de los hilos) y la completa solo para las que cambiaron. Se guarda solo en memoria, para no dejar contenido privado en disco, así que la primera carga sigue igual. Se vacía al cambiar de repo, token o usuario.
+- [x] **14. Caché incremental** («Rendimiento», 2). Una consulta ligera de todas las PR (CI, conflictos, reviews solicitadas, último commit, `updatedAt` y estado de los hilos) y la completa solo para las que cambiaron. Solo en memoria, así que la primera carga sigue igual. Se vacía al cambiar de repo, token o usuario. (`04a9e1b`)
 - [x] **15. ETag** («Rendimiento», 3). Descartado hacerlo a mano: `URLSession` ya guarda el `ETag` y envía `If-None-Match` (comprobado con un servidor local). Lo que sí fallaba: GitHub permite reutilizar cada respuesta 60 segundos, y en ese tiempo no se preguntaba nada, así que actualizar podía traer datos viejos en las PR completadas por REST. Ahora se revalida siempre. (`f2235a1`)
-- [ ] **16. Varios repos a la vez** («Un solo repo a la vez»). El más grande: necesita los puntos 2 y 3. Ojo: `PullRequestItem.id` es el número de la PR, que se repite entre repos.
-  - **Pendiente de decidir:** ¿una lista mezclada con las PR de todos los repos y un filtro por repo, o un selector que muestre un repo cada vez? El selector es más simple, pero no deja ver junto todo lo pendiente. No empezar hasta decidirlo.
-  - Con la lista mezclada: cada PR se identifica por repo y número, Mergeadas muestra un repo cada vez, todos comparten la URL de la API y el token, y si un repo falla los demás se actualizan. El repo actual pasa a ser el primero de la lista y conserva sus filtros.
+- [x] **16. Varios repos** («Un solo repo a la vez»). Decidido: un selector que muestra un repo cada vez, sin mezclar nunca sus datos. Al cambiar se borra todo y se carga el nuevo; por defecto, el de Ajustes. (`662c508`)
+  - Descartado por ahora: una lista mezclada con las PR de todos los repos. `PullRequestItem.id` es el número de la PR, que se repite entre repos.
 
 ### Pendiente de probar a mano
 
@@ -59,13 +57,15 @@ Lo que no se ha podido comprobar sin el token real, el Llavero o el ratón:
 - [ ] Con la ventana cerrada, elegir una pestaña en el menú del icono de la barra de menús.
 - [ ] Activar «Avisar de novedades», aceptar el permiso y pulsar un aviso: abre su pestaña. Al rechazar el permiso sale el texto en rojo.
 - [ ] Una PR con review pedida a un equipo mío, con y sin **Members: Read** en el token.
+- [ ] Selector de repositorio: su aspecto en la barra lateral, que liste los repos del token y que al cambiar cargue el elegido.
+- [ ] Pulsar **Actualizar** dos veces seguidas: la segunda carga debe ser más rápida y mostrar lo mismo.
 - [ ] Tooltips de iconos y botones.
 
 ## Debilidades frente a otras apps
 
 Apps parecidas: PullBar, GitBar, Pull Request Pilot, Trailer y gh-dash.
 
-- [ ] **Un solo repo a la vez.** Casi todas las demás cubren varios repos u organizaciones.
+- [x] **Un solo repo a la vez.** Resuelto en parte con un selector: se puede ver cualquier repo del token, pero no varios juntos.
 - [x] **No avisa.** Resuelto con un icono en la barra de menús, con el número de candidatas, y notificaciones opcionales tras cada actualización automática.
 - [x] **El CI puede quedar incompleto.** Resuelto con `statusCheckRollup` (opción 1 de rendimiento), que junta commit statuses y check runs.
 - [x] **Es lenta en repos grandes.** Hacía al menos 5 peticiones REST por PR abierto (más de 1.000 con 200 PR). Ahora las PR abiertas llegan en una consulta GraphQL por cada 10 PR (opción 1 de «Rendimiento»). Las Aprobadas también usan GraphQL: una búsqueda por cada tanda de 10 PR, al abrir su pestaña.
@@ -90,7 +90,7 @@ De más a menos impacto:
    Pendiente:
    - [x] Pasar también las **Aprobadas** a GraphQL. La búsqueda `search` trae, con el mismo fragmento `Activity`, las reviews, los comentarios y los hilos de cada PR. Se piden de 10 en 10 al abrir la pestaña y al llegar al final, paginando con `updated:<` en la búsqueda. Antes era una búsqueda REST más 3 o 4 peticiones por PR aprobada.
 
-2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
+2. [x] **Caché incremental.** Hecho (punto 14). Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
 
 3. [x] **Peticiones condicionales con ETag (`If-None-Match`).** Las hace `URLSession` en las peticiones REST; en GraphQL (`POST`) no se aplican. Si nada cambió, GitHub responde 304 y esa respuesta no cuenta contra el rate limit. Ahorra cuota, pero no mucho tiempo, porque las peticiones se siguen haciendo.
 
