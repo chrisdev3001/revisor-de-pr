@@ -270,6 +270,93 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
     }
 
+    func testEveryExclusionHasItsOwnReason() {
+        let cases: [(PullRequestItem, CandidateExclusion?)] = [
+            (item(), nil),
+            (item(ciStatus: nil), nil),
+            (item(ciStatus: .pending), nil),
+            (item(mergeableState: "unknown"), nil),
+            (item(state: "closed"), .closed),
+            (item(authorLogin: "myuser"), .mine),
+            (item(hasMyActivity: true), .reviewedByMe),
+            (item(hasMyComments: true), .reviewedByMe),
+            (item(myApprovalStatus: .lost), .reviewedByMe),
+            (item(approvalDate: .now), .reviewedByMe),
+            (item(hasCurrentHeadReviewByMe: true), .reviewedByMe),
+            (item(authorLogin: "dependabot[bot]"), .rules),
+            (item(title: "WIP: changes"), .rules),
+            (item(labels: [GitHubLabel(name: "Hold")]), .rules),
+            (item(draft: true), .draft),
+            (item(changesRequestedOnCurrentHead: true), .changesRequested),
+            (item(mergeableState: "dirty"), .conflicts),
+            (item(ciStatus: .failure), .failedCI),
+            (item(ciStatus: .error), .failedCI)
+        ]
+        for (index, (item, expected)) in cases.enumerated() {
+            XCTAssertEqual(item.exclusion(draftFilter: .readyOnly), expected, "Caso \(index)")
+            XCTAssertEqual(item.isCandidate, expected == nil, "Caso \(index)")
+        }
+        XCTAssertEqual(item().exclusion(draftFilter: .draftOnly), .notDraft)
+        XCTAssertNil(item(draft: true).exclusion(draftFilter: .draftOnly))
+        XCTAssertNil(item(draft: true).exclusion(draftFilter: .all))
+    }
+
+    func testTheHiddenSummaryCountsEachPullRequestOnce() {
+        let all = [
+            item(number: 1),
+            item(number: 2, ciStatus: .failure),
+            item(number: 3, ciStatus: .error, authorLogin: "ana"),
+            item(number: 4, mergeableState: "dirty", ciStatus: .failure),   // solo por conflictos
+            item(number: 5, title: "WIP: login"),
+            // En otra pestaña: no están ocultas.
+            item(number: 6, authorLogin: "myuser"),
+            item(number: 7, hasMyComments: true)
+        ]
+        var filter = CandidateFilter()
+        XCTAssertEqual(filter.hiddenSummary(in: all), "4 ocultas: 2 por CI, 1 por conflictos, 1 por reglas")
+        XCTAssertNil(filter.hiddenSummary(in: [all[0], all[5], all[6]]))
+
+        // Buscar una PR concreta dice por qué no aparece.
+        filter.titlePrefix = "login"
+        XCTAssertTrue(filter.apply(to: all).isEmpty)
+        XCTAssertEqual(filter.hiddenSummary(in: all), "1 oculta: 1 por reglas")
+
+        filter = CandidateFilter()
+        filter.author = "ana"
+        XCTAssertEqual(filter.hiddenSummary(in: all), "1 oculta: 1 por CI")
+    }
+
+    func testTheRecommendedOrderPutsTheBestScoreFirstAndBreaksTiesByAge() {
+        let d1 = Date(timeIntervalSince1970: 1_000)
+        let d2 = Date(timeIntervalSince1970: 2_000)
+        let d3 = Date(timeIntervalSince1970: 3_000)
+        // Con reviews humanas puntúa menos, aunque sea la más antigua.
+        let reviewed = item(number: 1, createdAt: d1, humanReviewCount: 2)
+        let newer = item(number: 2, createdAt: d3)
+        let older = item(number: 3, createdAt: d2)
+        let all = [reviewed, newer, older]
+        XCTAssertLessThan(reviewed.recommendationScore, newer.recommendationScore)
+        XCTAssertEqual(newer.recommendationScore, older.recommendationScore)
+
+        var filter = CandidateFilter()
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [1, 3, 2])
+
+        filter.sortOrder = .recommended
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
+        XCTAssertTrue(filter.hasActiveFilters())
+        XCTAssertFalse(filter.sortOrder.usesUpdatedDate)
+
+        // Misma puntuación y misma fecha: por número, para que el orden sea estable.
+        let twins = [item(number: 9, createdAt: d1), item(number: 8, createdAt: d1)]
+        XCTAssertEqual(filter.apply(to: twins).map(\.id), [8, 9])
+    }
+
+    func testOnlyCandidatesOfferTheRecommendedOrder() {
+        XCTAssertTrue(CandidateSortOrder.candidateOptions.contains(.recommended))
+        XCTAssertFalse(CandidateSortOrder.openOptions.contains(.recommended))
+        XCTAssertFalse(CandidateSortOrder.approvedOptions.contains(.recommended))
+    }
+
     func testApprovedFilterFiltersByAuthorAndSortsByApprovalDate() {
         let d1 = Date(timeIntervalSince1970: 1_000)
         let d2 = Date(timeIntervalSince1970: 2_000)
@@ -331,6 +418,107 @@ final class CandidateFilterTests: XCTestCase {
         // Con el switch de approve perdido primero, #3 sube al principio.
         commentedFilter.prioritizeLostApproval = true
         XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [3, 4, 2])
+    }
+
+    func testItIsMyTurnOnlyWhenTheHeadIsNewerThanMyLastReview() {
+        let onHead = opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: "head")])
+        XCTAssertTrue(onHead.belongsInCommented)
+        XCTAssertFalse(onHead.isMyTurn)
+
+        XCTAssertTrue(opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")]).isMyTurn)
+        XCTAssertTrue(opened(reviews: [review("MyUser", "APPROVED", at: 1, commit: "old")]).isMyTurn)
+
+        // Cuenta mi última review, no la primera ni el orden en que llegan.
+        XCTAssertFalse(opened(reviews: [
+            review("myuser", "COMMENTED", at: 2, commit: "head"),
+            review("myuser", "CHANGES_REQUESTED", at: 1, commit: "old")
+        ]).isMyTurn)
+        // La review de otra persona no cuenta como mía.
+        XCTAssertTrue(opened(reviews: [
+            review("myuser", "COMMENTED", at: 1, commit: "old"),
+            review("ana", "APPROVED", at: 2, commit: "head")
+        ]).isMyTurn)
+    }
+
+    func testItIsNotMyTurnWhenTheReviewedCommitIsUnknown() {
+        // Solo comentarios, sin review: no se sabe qué commit vi.
+        let onlyComments = opened(issueComments: [GitHubComment(user: GitHubUser(login: "myuser", type: "User"))])
+        XCTAssertTrue(onlyComments.belongsInCommented)
+        XCTAssertFalse(onlyComments.isMyTurn)
+        XCTAssertFalse(opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: nil)]).isMyTurn)
+        XCTAssertFalse(opened(head: nil, reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")]).isMyTurn)
+    }
+
+    func testMyOwnPullRequestIsNeverMyTurnToReview() {
+        let mine = opened(author: "myuser", reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")])
+        XCTAssertTrue(mine.belongsInMine)
+        XCTAssertFalse(mine.isMyTurn)
+    }
+
+    func testMyTurnCanGoFirstInCommentedAfterTheLostApprovals() {
+        let old = review("myuser", "COMMENTED", at: 1, commit: "old")
+        let all = [
+            opened(number: 1, reviews: [review("myuser", "COMMENTED", at: 1, commit: "head")]),
+            opened(number: 2, reviews: [old]),
+            opened(number: 3, reviews: [review("myuser", "DISMISSED", at: 1, commit: "old")]),
+            opened(number: 4, reviews: [old])
+        ]
+        var filter = CandidateFilter(draftFilter: .all, sortOrder: .createdOldestFirst)
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [1, 2, 3, 4])
+        XCTAssertEqual(filter.commentedGroup(of: all[1]), .rest)
+        XCTAssertEqual(filter.myTurnCount(in: all), 3)
+
+        filter.prioritizeMyTurn = true
+        XCTAssertTrue(filter.hasActiveFilters(defaultDraft: .all))
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [2, 3, 4, 1])
+
+        filter.prioritizeLostApproval = true
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [3, 2, 4, 1])
+        XCTAssertEqual(all.map(filter.commentedGroup), [.rest, .myTurn, .lostApproval, .myTurn])
+    }
+
+    func testMyPullRequestIsReadyOnlyWithEverySignalConfirmed() {
+        let approval = review("ana", "APPROVED", at: 1, commit: "head")
+        func mine(
+            draft: Bool = false, ci: CIStatus? = .success, merge: String? = "clean", reviews: [GitHubReview]
+        ) -> PullRequestItem {
+            opened(author: "myuser", draft: draft, ciStatus: ci, mergeableState: merge, reviews: reviews)
+        }
+        XCTAssertTrue(mine(reviews: [approval]).isReadyToMerge)
+        XCTAssertEqual(mine(reviews: [approval]).mergeBlockers, [])
+
+        XCTAssertEqual(mine(reviews: []).mergeBlockers, ["no tiene ningún approve"])
+        XCTAssertEqual(mine(draft: true, reviews: [approval]).mergeBlockers, ["está en draft"])
+        for ci in [nil, .pending, .failure, .error] as [CIStatus?] {
+            XCTAssertEqual(mine(ci: ci, reviews: [approval]).mergeBlockers.count, 1, "\(String(describing: ci))")
+        }
+        XCTAssertEqual(mine(ci: nil, reviews: [approval]).mergeBlockers, ["el CI está sin confirmar"])
+        for merge in [nil, "unknown", "dirty", "behind", "blocked", "unstable", "draft"] {
+            XCTAssertEqual(mine(merge: merge, reviews: [approval]).mergeBlockers.count, 1, merge ?? "nil")
+        }
+        // Solo se dice de mis PR.
+        XCTAssertFalse(opened(reviews: [approval]).isReadyToMerge)
+    }
+
+    func testMyPullRequestShowsWhoRequestedChangesAndWhoIsAwaited() {
+        let pr = opened(author: "myuser", requested: ["eva"], reviews: [
+            review("ana", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("ana", "COMMENTED", at: 2, commit: "head"),          // comentar no retira la petición
+            review("bob", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("bob", "APPROVED", at: 2, commit: "head"),
+            review("carl", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("carl", "DISMISSED", at: 2, commit: "old")
+        ])
+        XCTAssertEqual(pr.changesRequestedBy, ["ana"])
+        XCTAssertEqual(pr.approvers, ["bob"])
+        XCTAssertEqual(pr.awaitedReviewers, ["eva"])
+        XCTAssertFalse(pr.isReadyToMerge)
+        XCTAssertEqual(pr.mergeBlockers, ["tiene cambios pedidos"])
+
+        // Con un approve y todo en verde está lista aunque falte alguien por responder.
+        let waiting = opened(author: "myuser", requested: ["eva"], reviews: [review("ana", "APPROVED", at: 1, commit: "head")])
+        XCTAssertEqual(waiting.awaitedReviewers, ["eva"])
+        XCTAssertTrue(waiting.isReadyToMerge)
     }
 
     func testMyPullRequestsAppearOnlyInTheMineTab() {
@@ -454,13 +642,13 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertFalse(filter.matchesTitle(item(title: "Fix PROJ 1").pullRequest))
     }
 
-    func testAnApprovedPullRequestInOrderCannotBeApprovedAgainAndStaysGreen() {
+    func testAnApprovedPullRequestInOrderStaysGreen() {
         let approved = item(myApprovalStatus: .approved, findings: PullRequestFindings(total: 3, resolved: 3))
 
         XCTAssertTrue(approved.pendingWork.isEmpty)
         XCTAssertFalse(approved.approvalNeedsAttention)
         XCTAssertNil(approved.approvalHelpText)
-        XCTAssertEqual(approved.approveBlockedReason, "Ya la aprobaste y está todo en orden")
+        XCTAssertTrue(approved.hasMyActiveApproval)
     }
 
     func testAnApprovedPullRequestWithPendingWorkNeedsAttention() {
@@ -478,18 +666,53 @@ final class CandidateFilterTests: XCTestCase {
         ])
         XCTAssertTrue(approved.approvalNeedsAttention)
         XCTAssertTrue(approved.approvalHelpText?.hasPrefix("Esta PR tiene trabajo por hacer") == true)
-        XCTAssertNotNil(approved.approveBlockedReason)
+        XCTAssertTrue(approved.hasMyActiveApproval)
     }
 
-    func testALostApprovalCanBeRenewedOnlyWithoutPendingWork() {
+    func testALostApprovalCanBeRenewedEvenWithPendingWork() {
         let inOrder = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 2))
         XCTAssertTrue(inOrder.approvalNeedsAttention)
         XCTAssertEqual(inOrder.approvalHelpText, "Perdió tu aprobación")
-        XCTAssertNil(inOrder.approveBlockedReason)
+        XCTAssertFalse(inOrder.hasMyActiveApproval)
 
         let pending = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 1))
         XCTAssertTrue(pending.approvalHelpText?.hasPrefix("Perdió tu aprobación y tiene trabajo por hacer") == true)
-        XCTAssertNotNil(pending.approveBlockedReason)
+        XCTAssertFalse(pending.hasMyActiveApproval)
+        XCTAssertFalse(item(hasMyComments: true).hasMyActiveApproval)
+    }
+
+    private func review(_ login: String, _ state: String, at time: TimeInterval, commit: String?) -> GitHubReview {
+        GitHubReview(
+            user: GitHubUser(login: login, type: "User"), state: state,
+            submittedAt: Date(timeIntervalSince1970: time), commitId: commit
+        )
+    }
+
+    /// PR abierta con sus indicadores calculados a partir de la actividad.
+    private func opened(
+        number: Int = 42,
+        author: String = "contributor",
+        head: String? = "head",
+        draft: Bool = false,
+        ciStatus: CIStatus? = .success,
+        mergeableState: String? = "clean",
+        requested: [String] = [],
+        reviews: [GitHubReview] = [],
+        issueComments: [GitHubComment] = []
+    ) -> PullRequestItem {
+        let pull = PullRequest(
+            number: number, title: "PR \(number)", state: "open",
+            createdAt: Date(timeIntervalSince1970: Double(number)), updatedAt: nil,
+            user: GitHubUser(login: author, type: "User"),
+            htmlUrl: URL(string: "https://github.com/acme/project/pull/\(number)")!,
+            draft: draft, additions: 20, deletions: 10, changedFiles: 2, mergeableState: mergeableState,
+            head: head.map(PullHead.init), labels: [], milestone: nil,
+            requestedReviewers: requested.map { GitHubUser(login: $0, type: "User") }, ciStatus: ciStatus
+        )
+        return .open(
+            pull: pull, repository: "acme/project", login: "myuser",
+            reviews: reviews, issueComments: issueComments, inlineComments: [], threads: []
+        )
     }
 
     private func item(
