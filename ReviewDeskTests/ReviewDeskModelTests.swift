@@ -52,6 +52,32 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertFalse(model.allowsCommands)
     }
 
+    func testTheSidebarCountsIgnoreTheFilters() async {
+        let mine: [String: Any] = ["author": ["login": "yo", "__typename": "User"]]
+        let commented: [String: Any] = ["comments": StubGitHub.connection([
+            ["author": ["login": "yo", "__typename": "User"], "url": "https://github.com/acme/project/pull/3",
+             "createdAt": StubGitHub.date(1)]
+        ])]
+        let model = model { request in
+            guard request.isOpenPage else { return StubGitHub.user }
+            return StubGitHub.openPage([
+                StubGitHub.pull(1), StubGitHub.pull(2), StubGitHub.pull(3, extra: commented),
+                StubGitHub.pull(4, extra: mine), StubGitHub.pull(5, extra: mine), StubGitHub.pull(6, extra: mine),
+                StubGitHub.pull(7, extra: ["isDraft": true])
+            ], total: 7)
+        }
+        XCTAssertEqual(model.count(in: .candidates), 0)
+
+        await model.refresh()
+        model.candidateFilter.titlePrefix = "no existe"
+
+        XCTAssertTrue(model.items(for: .candidates).isEmpty)
+        XCTAssertEqual(model.count(in: .candidates), 2)
+        XCTAssertEqual(model.count(in: .commented), 1)
+        XCTAssertEqual(model.count(in: .mine), 3)
+        XCTAssertNil(model.count(in: .approved))
+    }
+
     func testTheSectionShortcutsFollowTheSidebarOrder() {
         XCTAssertEqual(ReviewSection.allCases.map(\.shortcut.character), ["1", "2", "3", "4"])
     }

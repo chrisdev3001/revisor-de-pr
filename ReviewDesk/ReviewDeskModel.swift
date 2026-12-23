@@ -213,6 +213,17 @@ final class ReviewDeskModel: ObservableObject {
         }
     }
 
+    /// PR que hay en una pestaña, sin contar los filtros activos. «Mergeadas» no
+    /// tiene total: se carga por partes.
+    func count(in section: ReviewSection) -> Int? {
+        switch section {
+        case .commented: pullRequests.filter(\.belongsInCommented).count
+        case .mine: pullRequests.filter(\.belongsInMine).count
+        case .candidates: pullRequests.filter(\.isCandidate).count
+        case .approved: nil
+        }
+    }
+
     func filterAuthors(for section: ReviewSection) -> [String] {
         let base: [PullRequestItem]
         let selected: String?

@@ -42,6 +42,9 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   Con un filtro activo, se cargan otras 10 cada vez que llegas al final (o con
   el botón, si la tanda no añadió ninguna que coincida).
 
+La barra lateral muestra cuántas PR hay en cada pestaña, sin contar los filtros
+activos. Mergeadas no lleva número porque se carga por partes.
+
 Atajos, también en la barra de menús: **⌘R** actualiza, **⌘1** a **⌘4** cambian de
 pestaña (en el orden de la barra lateral) y **⌘,** abre Ajustes.
 

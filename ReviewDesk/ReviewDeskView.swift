@@ -9,9 +9,13 @@ struct ReviewDeskView: View {
         NavigationSplitView {
             List(ReviewSection.allCases, selection: $model.section) { section in
                 Label(section.title, systemImage: section.icon)
+                    // Con 0 no se muestra.
+                    .badge(model.count(in: section) ?? 0)
                     .tag(section)
             }
             .navigationTitle("Review Desk")
+            // Para que el número no corte los títulos.
+            .navigationSplitViewColumnWidth(min: 180, ideal: 190)
         } detail: {
             VStack(spacing: 0) {
                 sectionContent
