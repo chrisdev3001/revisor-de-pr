@@ -462,6 +462,10 @@ struct GitHubClient: Sendable {
         guard let url = GitHubAPI.url(for: path, base: baseURL) else { throw GitHubError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        // GitHub deja reutilizar cada respuesta durante un minuto: sin esto, actualizar
+        // podría traer datos viejos. `URLSession` ya añade `If-None-Match` y, si nada
+        // cambió, la respuesta (304) no gasta cuota.
+        request.cachePolicy = .reloadRevalidatingCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")

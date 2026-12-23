@@ -19,6 +19,7 @@ struct StubRequest {
     let method: String
     let url: URL
     let headers: [String: String]
+    let cachePolicy: URLRequest.CachePolicy
     let graphQL: [String: Any]?
 
     var path: String { url.path }
@@ -64,6 +65,7 @@ final class StubURLProtocol: URLProtocol {
             method: request.httpMethod ?? "",
             url: url,
             headers: request.allHTTPHeaderFields ?? [:],
+            cachePolicy: request.cachePolicy,
             graphQL: body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         )
         let reply = Self.lock.withLock {
@@ -186,6 +188,12 @@ final class GitHubClientTests: XCTestCase {
     }
 
     // MARK: Paginación
+
+    /// Una respuesta guardada nunca se usa sin preguntar a GitHub si sigue valiendo.
+    func testRESTRequestsAlwaysRevalidateTheCache() async throws {
+        _ = try await StubGitHub.client { _ in StubGitHub.user }.currentUser()
+        XCTAssertEqual(StubURLProtocol.requests.map(\.cachePolicy), [.reloadRevalidatingCacheData])
+    }
 
     func testLoadsEveryPageAndShowsEachOneAsItArrives() async throws {
         let client = StubGitHub.client { request in

@@ -41,7 +41,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 
 - [x] **13. Barra de menús y notificaciones** («No avisa»). Necesita el punto 12.
 - [ ] **14. Caché incremental** («Rendimiento», 2). Necesita el punto 2.
-- [ ] **15. ETag** («Rendimiento», 3). Las cargas principales ya van por GraphQL (`POST`), así que comprobar antes si compensa para las peticiones REST que quedan; si no, anotarlo aquí y descartarlo.
+- [x] **15. ETag** («Rendimiento», 3). Descartado hacerlo a mano: `URLSession` ya guarda el `ETag` y envía `If-None-Match` (comprobado con un servidor local). Lo que sí fallaba: GitHub permite reutilizar cada respuesta 60 segundos, y en ese tiempo no se preguntaba nada, así que actualizar podía traer datos viejos en las PR completadas por REST. Ahora se revalida siempre.
 - [ ] **16. Varios repos a la vez** («Un solo repo a la vez»). El más grande: necesita los puntos 2 y 3. Ojo: `PullRequestItem.id` es el número de la PR, que se repite entre repos.
 
 ## Debilidades frente a otras apps
@@ -75,7 +75,7 @@ De más a menos impacto:
 
 2. [ ] **Caché incremental.** Guardar las reviews y los comentarios de cada PR junto a su `updated_at`, y en el siguiente refresco volver a pedirlos solo si cambió. El CI hay que pedirlo siempre, porque cuando cambia el CI no cambia el `updated_at`. Es menos invasivo, pero la primera carga sigue igual de lenta.
 
-3. [ ] **Peticiones condicionales con ETag (`If-None-Match`).** Si nada cambió, GitHub responde 304 y esa respuesta no cuenta contra el rate limit. Ahorra cuota, pero no mucho tiempo, porque las peticiones se siguen haciendo.
+3. [x] **Peticiones condicionales con ETag (`If-None-Match`).** Las hace `URLSession` en las peticiones REST; en GraphQL (`POST`) no se aplican. Si nada cambió, GitHub responde 304 y esa respuesta no cuenta contra el rate limit. Ahorra cuota, pero no mucho tiempo, porque las peticiones se siguen haciendo.
 
 ### Nota sobre GraphQL y la regla de «solo GET»
 
