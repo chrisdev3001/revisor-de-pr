@@ -12,7 +12,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
   - Hecho cuando: el workflow termina en verde en GitHub.
 - [x] **2. Tests de carga con respuestas HTTP simuladas.** Hoy nada prueba `GitHubClient`. Inyectar la `URLSession` y simularla con `URLProtocol`, sin red real.
   - Hecho cuando: hay tests de paginación, reintento con 5 PR tras un 502 o 504, 401, límite de peticiones y PR completadas por REST.
-- [ ] **3. Dividir `ReviewDeskApp.swift`** (unas 4.000 líneas) en vistas, modelo, cliente y lógica. Solo mover código, sin cambiar el comportamiento, y registrar cada archivo en `project.pbxproj`.
+- [x] **3. Dividir `ReviewDeskApp.swift`** (unas 4.000 líneas) en vistas, modelo, cliente y lógica. Solo mover código, sin cambiar el comportamiento, y registrar cada archivo en `project.pbxproj`.
   - Hecho cuando: compila, pasan los mismos tests y `CLAUDE.md` describe los archivos nuevos.
 
 ### Fase 2: saber qué toca hacer

@@ -1,0 +1,203 @@
+import Foundation
+
+enum DraftFilter: String, CaseIterable, Identifiable {
+    case readyOnly
+    case draftOnly
+    case all
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .readyOnly: "Abiertos"
+        case .draftOnly: "Draft"
+        case .all: "Todos"
+        }
+    }
+}
+
+enum MilestoneFilter: Hashable {
+    case all
+    case none
+    case titled(String)
+}
+
+enum CandidateSortOrder: String, CaseIterable, Identifiable {
+    case createdOldestFirst
+    case createdNewestFirst
+    case updatedNewestFirst
+    case updatedOldestFirst
+    case approvedNewestFirst
+    case approvedOldestFirst
+
+    /// Solo «Mergeadas» ordena por fecha de merge (`approved…`).
+    static let openOptions: [CandidateSortOrder] = [
+        .createdOldestFirst, .createdNewestFirst, .updatedNewestFirst, .updatedOldestFirst
+    ]
+    static let approvedOptions: [CandidateSortOrder] = [.approvedNewestFirst, .approvedOldestFirst] + openOptions
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .createdOldestFirst: "Creación: más antiguas"
+        case .createdNewestFirst: "Creación: más recientes"
+        case .updatedNewestFirst: "Actualización: más recientes"
+        case .updatedOldestFirst: "Actualización: más antiguas"
+        case .approvedNewestFirst: "Merge: más recientes"
+        case .approvedOldestFirst: "Merge: más antiguas"
+        }
+    }
+
+    var isAscending: Bool {
+        switch self {
+        case .createdOldestFirst, .updatedOldestFirst, .approvedOldestFirst: true
+        case .createdNewestFirst, .updatedNewestFirst, .approvedNewestFirst: false
+        }
+    }
+
+    var usesUpdatedDate: Bool {
+        switch self {
+        case .updatedNewestFirst, .updatedOldestFirst: true
+        case .createdOldestFirst, .createdNewestFirst, .approvedNewestFirst, .approvedOldestFirst: false
+        }
+    }
+
+    var usesApprovalDate: Bool {
+        self == .approvedNewestFirst || self == .approvedOldestFirst
+    }
+
+    func date(for item: PullRequestItem) -> Date {
+        switch self {
+        case .createdOldestFirst, .createdNewestFirst:
+            item.pullRequest.createdAt
+        case .updatedNewestFirst, .updatedOldestFirst:
+            item.pullRequest.updatedAt ?? item.pullRequest.createdAt
+        case .approvedNewestFirst, .approvedOldestFirst:
+            item.date
+        }
+    }
+}
+
+struct CandidateFilter: Equatable {
+    static let approvedDefault = CandidateFilter(draftFilter: .all, sortOrder: .approvedNewestFirst)
+
+    var author: String?
+    var milestone: MilestoneFilter = .all
+    var draftFilter: DraftFilter = .readyOnly
+    var sortOrder: CandidateSortOrder = .createdOldestFirst
+    var prioritizeLostApproval = false
+    /// Texto que debe contener el título, en cualquier parte (como LIKE %texto%); vacío = todas.
+    var titlePrefix = ""
+
+    func matchesTitle(_ pullRequest: PullRequest) -> Bool {
+        let prefix = titlePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prefix.isEmpty else { return true }
+        return pullRequest.title.range(of: prefix, options: .caseInsensitive) != nil
+    }
+
+    func hasActiveFilters(
+        defaultDraft: DraftFilter = .readyOnly,
+        defaultSort: CandidateSortOrder = .createdOldestFirst
+    ) -> Bool {
+        author != nil
+            || milestone != .all
+            || !titlePrefix.isEmpty
+            || draftFilter != defaultDraft
+            || sortOrder != defaultSort
+            || prioritizeLostApproval
+    }
+
+    func matchesDraft(_ pullRequest: PullRequest) -> Bool {
+        switch draftFilter {
+        case .readyOnly: !pullRequest.draft
+        case .draftOnly: pullRequest.draft
+        case .all: true
+        }
+    }
+
+    func matchesAuthor(_ pullRequest: PullRequest) -> Bool {
+        guard let author else { return true }
+        return pullRequest.user.login.caseInsensitiveCompare(author) == .orderedSame
+    }
+
+    func matchesMilestone(_ pullRequest: PullRequest) -> Bool {
+        switch milestone {
+        case .all:
+            true
+        case .none:
+            pullRequest.milestone == nil
+        case .titled(let title):
+            pullRequest.milestone?.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+        }
+    }
+
+    /// Hay un filtro que puede dejar fuera PR de «Aprobadas» (el orden no cuenta).
+    var narrowsApproved: Bool { author != nil || milestone != .all || !titlePrefix.isEmpty }
+
+    func applyToApproved(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            matchesAuthor(item.pullRequest) && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: false)
+    }
+
+    func lostApprovalCount(in items: [PullRequestItem]) -> Int {
+        items.filter { item in
+            item.belongsInCommented
+                && item.hasLostMyApproval
+                && matchesDraft(item.pullRequest)
+                && matchesAuthor(item.pullRequest)
+                && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }.count
+    }
+
+    func apply(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            item.isCandidate(draftFilter: draftFilter)
+                && matchesAuthor(item.pullRequest)
+                && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: false)
+    }
+
+    func applyToCommented(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            item.belongsInCommented
+                && matchesDraft(item.pullRequest)
+                && matchesAuthor(item.pullRequest)
+                && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: prioritizeLostApproval)
+    }
+
+    func applyToMine(to items: [PullRequestItem]) -> [PullRequestItem] {
+        let filtered = items.filter { item in
+            item.belongsInMine
+                && matchesDraft(item.pullRequest)
+                && matchesAuthor(item.pullRequest)
+                && matchesMilestone(item.pullRequest)
+                && matchesTitle(item.pullRequest)
+        }
+        return sort(filtered, prioritizeLostApproval: false)
+    }
+
+    private func sort(_ items: [PullRequestItem], prioritizeLostApproval: Bool) -> [PullRequestItem] {
+        items.sorted { lhs, rhs in
+            if prioritizeLostApproval && lhs.hasLostMyApproval != rhs.hasLostMyApproval {
+                return lhs.hasLostMyApproval
+            }
+            let lhsDate = sortOrder.date(for: lhs)
+            let rhsDate = sortOrder.date(for: rhs)
+            if lhsDate != rhsDate {
+                return sortOrder.isAscending ? lhsDate < rhsDate : lhsDate > rhsDate
+            }
+            if lhs.recommendationScore != rhs.recommendationScore {
+                return lhs.recommendationScore > rhs.recommendationScore
+            }
+            return lhs.pullRequest.number < rhs.pullRequest.number
+        }
+    }
+}

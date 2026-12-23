@@ -14,6 +14,22 @@
 		A10000000000000000000051 /* GraphQLPullRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* GraphQLPullRequestTests.swift */; };
 		A10000000000000000000061 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* Assets.xcassets */; };
 		A10000000000000000000071 /* GitHubClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000070 /* GitHubClientTests.swift */; };
+		A10000000000000000000081 /* CandidateFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* CandidateFilter.swift */; };
+		A10000000000000000000091 /* GitHubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000090 /* GitHubClient.swift */; };
+		A100000000000000000000A1 /* GitHubError.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A0 /* GitHubError.swift */; };
+		A100000000000000000000B1 /* GitHubModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B0 /* GitHubModels.swift */; };
+		A100000000000000000000C1 /* GraphQLModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000C0 /* GraphQLModels.swift */; };
+		A100000000000000000000D1 /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000D0 /* KeychainTokenStore.swift */; };
+		A100000000000000000000E1 /* MergedListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000E0 /* MergedListView.swift */; };
+		A100000000000000000000F1 /* MergedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000F0 /* MergedSearch.swift */; };
+		A10000000000000000000101 /* PullRequestFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000100 /* PullRequestFilterBar.swift */; };
+		A10000000000000000000111 /* PullRequestItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000110 /* PullRequestItem.swift */; };
+		A10000000000000000000121 /* PullRequestRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000120 /* PullRequestRow.swift */; };
+		A10000000000000000000131 /* ReviewDeskModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000130 /* ReviewDeskModel.swift */; };
+		A10000000000000000000141 /* ReviewDeskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000140 /* ReviewDeskView.swift */; };
+		A10000000000000000000151 /* ReviewRequestMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000150 /* ReviewRequestMessage.swift */; };
+		A10000000000000000000161 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000160 /* Settings.swift */; };
+		A10000000000000000000171 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000170 /* SettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +52,22 @@
 		A10000000000000000000050 /* GraphQLPullRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLPullRequestTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000060 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000070 /* GitHubClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubClientTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000080 /* CandidateFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateFilter.swift; sourceTree = "<group>"; };
+		A10000000000000000000090 /* GitHubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubClient.swift; sourceTree = "<group>"; };
+		A100000000000000000000A0 /* GitHubError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubError.swift; sourceTree = "<group>"; };
+		A100000000000000000000B0 /* GitHubModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubModels.swift; sourceTree = "<group>"; };
+		A100000000000000000000C0 /* GraphQLModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphQLModels.swift; sourceTree = "<group>"; };
+		A100000000000000000000D0 /* KeychainTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTokenStore.swift; sourceTree = "<group>"; };
+		A100000000000000000000E0 /* MergedListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergedListView.swift; sourceTree = "<group>"; };
+		A100000000000000000000F0 /* MergedSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergedSearch.swift; sourceTree = "<group>"; };
+		A10000000000000000000100 /* PullRequestFilterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestFilterBar.swift; sourceTree = "<group>"; };
+		A10000000000000000000110 /* PullRequestItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestItem.swift; sourceTree = "<group>"; };
+		A10000000000000000000120 /* PullRequestRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestRow.swift; sourceTree = "<group>"; };
+		A10000000000000000000130 /* ReviewDeskModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDeskModel.swift; sourceTree = "<group>"; };
+		A10000000000000000000140 /* ReviewDeskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDeskView.swift; sourceTree = "<group>"; };
+		A10000000000000000000150 /* ReviewRequestMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewRequestMessage.swift; sourceTree = "<group>"; };
+		A10000000000000000000160 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		A10000000000000000000170 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +93,22 @@
 			children = (
 				A10000000000000000000003 /* ReviewDeskApp.swift */,
 				A10000000000000000000060 /* Assets.xcassets */,
+				A10000000000000000000080 /* CandidateFilter.swift */,
+				A10000000000000000000090 /* GitHubClient.swift */,
+				A100000000000000000000A0 /* GitHubError.swift */,
+				A100000000000000000000B0 /* GitHubModels.swift */,
+				A100000000000000000000C0 /* GraphQLModels.swift */,
+				A100000000000000000000D0 /* KeychainTokenStore.swift */,
+				A100000000000000000000E0 /* MergedListView.swift */,
+				A100000000000000000000F0 /* MergedSearch.swift */,
+				A10000000000000000000100 /* PullRequestFilterBar.swift */,
+				A10000000000000000000110 /* PullRequestItem.swift */,
+				A10000000000000000000120 /* PullRequestRow.swift */,
+				A10000000000000000000130 /* ReviewDeskModel.swift */,
+				A10000000000000000000140 /* ReviewDeskView.swift */,
+				A10000000000000000000150 /* ReviewRequestMessage.swift */,
+				A10000000000000000000160 /* Settings.swift */,
+				A10000000000000000000170 /* SettingsView.swift */,
 			);
 			path = ReviewDesk;
 			sourceTree = "<group>";
@@ -194,6 +242,22 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000013 /* ReviewDeskApp.swift in Sources */,
+				A10000000000000000000081 /* CandidateFilter.swift in Sources */,
+				A10000000000000000000091 /* GitHubClient.swift in Sources */,
+				A100000000000000000000A1 /* GitHubError.swift in Sources */,
+				A100000000000000000000B1 /* GitHubModels.swift in Sources */,
+				A100000000000000000000C1 /* GraphQLModels.swift in Sources */,
+				A100000000000000000000D1 /* KeychainTokenStore.swift in Sources */,
+				A100000000000000000000E1 /* MergedListView.swift in Sources */,
+				A100000000000000000000F1 /* MergedSearch.swift in Sources */,
+				A10000000000000000000101 /* PullRequestFilterBar.swift in Sources */,
+				A10000000000000000000111 /* PullRequestItem.swift in Sources */,
+				A10000000000000000000121 /* PullRequestRow.swift in Sources */,
+				A10000000000000000000131 /* ReviewDeskModel.swift in Sources */,
+				A10000000000000000000141 /* ReviewDeskView.swift in Sources */,
+				A10000000000000000000151 /* ReviewRequestMessage.swift in Sources */,
+				A10000000000000000000161 /* Settings.swift in Sources */,
+				A10000000000000000000171 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

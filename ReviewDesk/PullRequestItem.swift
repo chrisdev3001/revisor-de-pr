@@ -1,0 +1,549 @@
+import SwiftUI
+
+enum MyApprovalStatus: Equatable {
+    case none
+    /// Aprobada por mí en el commit actual (aún no mergeada).
+    case approved
+    /// Aprobé esta PR, pero perdió mi aprobación (review descartada o nuevos commits).
+    case lost
+}
+
+enum ConflictStatus: Equatable {
+    case conflicts, clean, unconfirmed
+
+    init(mergeableState: String?) {
+        switch mergeableState {
+        case "dirty": self = .conflicts
+        case "clean", "behind", "unstable": self = .clean
+        default: self = .unconfirmed
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .conflicts: "Conflictos"
+        case .clean: "Sin conflictos"
+        case .unconfirmed: "Sin confirmar"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .conflicts: "exclamationmark.triangle.fill"
+        case .clean: "checkmark.circle"
+        case .unconfirmed: "questionmark.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .conflicts: .orange
+        case .clean: .green
+        case .unconfirmed: .secondary
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .conflicts: "Tiene conflictos con la rama base"
+        case .clean: "Sin conflictos con la rama base"
+        case .unconfirmed: "GitHub no ha confirmado si tiene conflictos"
+        }
+    }
+}
+
+struct ReviewThreadInfo: Equatable {
+    let rootAuthorLogin: String?
+    let rootAuthorIsBot: Bool
+    let isResolved: Bool
+    let commentCount: Int
+}
+
+struct PullRequestFindings: Equatable {
+    let total: Int
+    let resolved: Int
+
+    var isAllResolved: Bool {
+        total > 0 && resolved >= total
+    }
+
+    var summaryText: String {
+        let minorLabel = total == 1 ? "minor" : "minors"
+        let resolvedLabel = resolved == 1 ? "corregido" : "corregidos"
+        return "\(total) \(minorLabel) / \(resolved) \(resolvedLabel)"
+    }
+
+    /// Resumen de «mis comentarios»: «2 comentarios / 2 aplicados».
+    var commentsSummaryText: String {
+        let commentLabel = total == 1 ? "comentario" : "comentarios"
+        let appliedLabel = resolved == 1 ? "aplicado" : "aplicados"
+        return "\(total) \(commentLabel) / \(resolved) \(appliedLabel)"
+    }
+
+    /// Mis hilos de review: aplicado = resuelto o respondido, igual que los hallazgos.
+    static func summarizeMine(threads: [ReviewThreadInfo], login: String) -> PullRequestFindings? {
+        let mine = threads.filter {
+            $0.rootAuthorLogin?.caseInsensitiveCompare(login) == .orderedSame
+        }
+        guard !mine.isEmpty else { return nil }
+        return PullRequestFindings(
+            total: mine.count,
+            resolved: mine.filter { $0.isResolved || $0.commentCount > 1 }.count
+        )
+    }
+
+    static func summarize(
+        threads: [ReviewThreadInfo],
+        pullRequestAuthor: String
+    ) -> PullRequestFindings? {
+        let teammateThreads = threads.filter { thread in
+            if thread.rootAuthorIsBot { return false }
+            if let login = thread.rootAuthorLogin {
+                if login.lowercased().hasSuffix("[bot]") { return false }
+                if login.caseInsensitiveCompare(pullRequestAuthor) == .orderedSame { return false }
+            }
+            return true
+        }
+        guard !teammateThreads.isEmpty else { return nil }
+        let resolvedCount = teammateThreads.filter { $0.isResolved || $0.commentCount > 1 }.count
+        return PullRequestFindings(total: teammateThreads.count, resolved: resolvedCount)
+    }
+
+    static func summarize(
+        inlineComments: [GitHubComment],
+        pullRequestAuthor: String
+    ) -> PullRequestFindings? {
+        summarize(threads: threads(from: inlineComments), pullRequestAuthor: pullRequestAuthor)
+    }
+
+    /// Hilos aproximados desde los comentarios en línea (sin saber si están resueltos).
+    static func threads(from inlineComments: [GitHubComment]) -> [ReviewThreadInfo] {
+        let repliesByRootId = Dictionary(grouping: inlineComments.compactMap { comment -> Int? in
+            comment.inReplyToId
+        }) { $0 }
+        let roots = inlineComments.filter { $0.inReplyToId == nil }
+        return roots.map { root in
+            let replyCount = root.id.flatMap { repliesByRootId[$0]?.count } ?? 0
+            return ReviewThreadInfo(
+                rootAuthorLogin: root.user?.login,
+                rootAuthorIsBot: root.user?.type == "Bot",
+                isResolved: false,
+                commentCount: 1 + replyCount
+            )
+        }
+    }
+}
+
+struct PullRequestItem: Identifiable {
+    let pullRequest: PullRequest
+    let repository: String
+    let currentUserLogin: String
+    let hasMyActivity: Bool
+    let hasMyComments: Bool
+    let latestMyCommentUrl: URL?
+    let myApprovalStatus: MyApprovalStatus
+    let findings: PullRequestFindings?
+    /// Mis hilos de review (comentarios en línea míos) y cuántos están aplicados.
+    var myComments: PullRequestFindings? = nil
+    /// Logins con un approve vigente; solo se calcula para las PR abiertas.
+    var approvers: [String] = []
+    /// Nombre de perfil de cada approver (por login), si GitHub lo dio.
+    var approverNames: [String: String] = [:]
+    let approvalDate: Date?
+    let humanReviewCount: Int
+    let hasCurrentHeadReviewByMe: Bool
+    let changesRequestedOnCurrentHead: Bool
+    let hasFixesAfterReview: Bool
+    let hasOtherCurrentHeadApproval: Bool
+    let isReviewRequested: Bool
+    var rules: ReviewRules = .default
+
+    var id: Int { pullRequest.number }
+
+    func with(rules: ReviewRules) -> PullRequestItem {
+        var copy = self
+        copy.rules = rules
+        return copy
+    }
+    /// En «Mergeadas», la fecha de merge; en las abiertas, la de mi aprobación.
+    var date: Date { pullRequest.mergedAt ?? approvalDate ?? pullRequest.createdAt }
+    var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    /// Mi approve sigue vigente: no hace falta ofrecer «Aprobar». No depende de
+    /// hallazgos, comentarios ni conflictos.
+    var hasMyActiveApproval: Bool { myApprovalStatus == .approved }
+    /// Lo que le falta a la PR para estar en orden: conflictos, minors sin corregir
+    /// o comentarios míos sin aplicar. Vacío si no hay nada pendiente.
+    var pendingWork: [String] {
+        var pending: [String] = []
+        if hasConflicts { pending.append("tiene conflictos con la rama base") }
+        if let findings, !findings.isAllResolved {
+            pending.append("\(findings.total - findings.resolved) de \(findings.total) minors sin corregir")
+        }
+        if let myComments, !myComments.isAllResolved {
+            pending.append("\(myComments.total - myComments.resolved) de \(myComments.total) comentarios tuyos sin aplicar")
+        }
+        return pending
+    }
+    /// La aprobé y hay trabajo pendiente, o perdió mi aprobación: el icono de
+    /// «Approve» se muestra en naranja.
+    var approvalNeedsAttention: Bool {
+        switch myApprovalStatus {
+        case .approved: !pendingWork.isEmpty
+        case .lost: true
+        case .none: false
+        }
+    }
+    /// Tooltip del icono de «Approve».
+    var approvalHelpText: String? {
+        let pending = pendingWork
+        let detail = pending.isEmpty ? "" : "\n" + pending.map { "• \($0)" }.joined(separator: "\n")
+        switch myApprovalStatus {
+        case .approved where pending.isEmpty: return nil
+        case .approved: return "Esta PR tiene trabajo por hacer" + detail
+        case .lost:
+            return pending.isEmpty
+                ? "Perdió tu aprobación"
+                : "Perdió tu aprobación y tiene trabajo por hacer" + detail
+        case .none: return nil
+        }
+    }
+    /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
+    var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
+    var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }
+    var belongsInCommented: Bool {
+        pullRequest.state == "open" && !isMine
+            && (hasMyActivity || hasMyComments || myApprovalStatus != .none)
+    }
+    var isMine: Bool {
+        pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) == .orderedSame
+    }
+    var belongsInMine: Bool { pullRequest.state == "open" && isMine }
+    /// Los hilos se cargan para «Comentadas» y para «Mis PR»; en las mías hacen
+    /// falta aunque todavía no haya respondido a nadie.
+    static func needsFindings(
+        for pullRequest: PullRequest,
+        login: String,
+        hasMyActivity: Bool,
+        hasMyComments: Bool,
+        myApprovalStatus: MyApprovalStatus
+    ) -> Bool {
+        guard pullRequest.state == "open" else { return false }
+        let isMine = pullRequest.user.login.caseInsensitiveCompare(login) == .orderedSame
+        return isMine || hasMyActivity || hasMyComments || myApprovalStatus != .none
+    }
+    var isOtherAuthorsOpenPullRequest: Bool {
+        pullRequest.state == "open"
+            && !isMine
+            && !rules.ignoredAuthors.contains(pullRequest.user.login.lowercased())
+    }
+    var isUnreviewedOpenPullRequest: Bool {
+        isOtherAuthorsOpenPullRequest && !hasMyActivity && !hasMyComments && myApprovalStatus == .none
+    }
+    var reason: String? {
+        guard isCandidate else { return nil }
+        let size = (pullRequest.additions ?? 0) + (pullRequest.deletions ?? 0)
+        let sizeLabel = size <= 50 ? "pequeña" : size <= 300 ? "mediana" : "grande"
+        let ci = pullRequest.ciStatus == .success ? "CI verde" : "CI sin confirmar"
+        let conflicts = ["clean", "behind", "unstable"].contains(pullRequest.mergeableState ?? "")
+            ? "sin conflictos"
+            : "conflictos sin confirmar"
+        let reviews = humanReviewCount == 0 ? "sin reviews humanas" : "\(humanReviewCount) reviewer(s) humano(s)"
+        let followUp = hasFixesAfterReview ? "re-review: commits posteriores a reviews" : nil
+        let requested = isReviewRequested ? "te han pedido review" : nil
+        return ([sizeLabel, ci, conflicts, reviews, followUp, requested].compactMap { $0 }).joined(separator: " · ")
+    }
+
+    var recommendationScore: Int {
+        let size = (pullRequest.additions ?? 0) + (pullRequest.deletions ?? 0)
+        let sizeScore = size <= 50 ? 4 : size <= 200 ? 3 : size <= 500 ? 1 : -3
+        let fileScore = (pullRequest.changedFiles ?? Int.max) <= 5 ? 1 : 0
+        let ageDays = max(0, Calendar.current.dateComponents([.day], from: pullRequest.createdAt, to: .now).day ?? 0)
+        let ageScore = min(2, ageDays / 3)
+        let ciScore = pullRequest.ciStatus == .success ? 2 : pullRequest.ciStatus == .pending ? -1 : 0
+        let reviewerScore = humanReviewCount == 0 ? 2 : 0
+        let reReviewScore = hasFixesAfterReview ? 1 : 0
+        let approvalScore = hasOtherCurrentHeadApproval ? -1 : 0
+        let multipleReviewersScore = humanReviewCount >= 2 ? -2 : 0
+        let behindScore = pullRequest.mergeableState == "behind" ? -1 : 0
+        let requestedScore = isReviewRequested ? 3 : 0
+        return sizeScore + fileScore + ageScore + ciScore + reviewerScore + reReviewScore
+            + approvalScore + multipleReviewersScore + behindScore + requestedScore
+    }
+
+    func isCandidate(draftFilter: DraftFilter) -> Bool {
+        let matchesDraft: Bool
+        switch draftFilter {
+        case .readyOnly: matchesDraft = !pullRequest.draft
+        case .draftOnly: matchesDraft = pullRequest.draft
+        case .all: matchesDraft = true
+        }
+        guard isUnreviewedOpenPullRequest,
+              matchesDraft,
+              !hasConflicts,
+              pullRequest.ciStatus != .failure,
+              pullRequest.ciStatus != .error,
+              !hasCurrentHeadReviewByMe,
+              !changesRequestedOnCurrentHead,
+              approvalDate == nil,
+              !Self.isBlocked(pullRequest, rules: rules) else { return false }
+        return true
+    }
+
+    var isCandidate: Bool {
+        isCandidate(draftFilter: .readyOnly)
+    }
+
+    static func isBlocked(_ pullRequest: PullRequest, rules: ReviewRules = .default) -> Bool {
+        pullRequest.labels.contains { rules.blockingLabels.contains($0.name.lowercased()) }
+            || rules.blockingTitleTerms.contains { pullRequest.title.localizedCaseInsensitiveContains($0) }
+    }
+
+    static func hasComments(
+        by login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment]
+    ) -> Bool {
+        if issueComments.contains(where: { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }) {
+            return true
+        }
+        if inlineComments.contains(where: { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame }) {
+            return true
+        }
+        return reviews.contains { review in
+            guard review.user?.login.caseInsensitiveCompare(login) == .orderedSame else { return false }
+            return isCommentReview(review)
+        }
+    }
+
+    private static func isCommentReview(_ review: GitHubReview) -> Bool {
+        if review.state == "COMMENTED" || review.state == "CHANGES_REQUESTED" {
+            return true
+        }
+        if let body = review.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    static func latestCommentURL(
+        by login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment]
+    ) -> URL? {
+        var candidates: [(date: Date, order: Int, url: URL)] = []
+        var order = 0
+
+        for comment in issueComments {
+            guard comment.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  let url = comment.htmlUrl else { continue }
+            candidates.append((comment.createdAt ?? .distantPast, order, url))
+            order += 1
+        }
+        for comment in inlineComments {
+            guard comment.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  let url = comment.htmlUrl else { continue }
+            candidates.append((comment.createdAt ?? .distantPast, order, url))
+            order += 1
+        }
+        for review in reviews {
+            guard review.user?.login.caseInsensitiveCompare(login) == .orderedSame,
+                  isCommentReview(review),
+                  let url = review.htmlUrl else { continue }
+            candidates.append((review.submittedAt ?? .distantPast, order, url))
+            order += 1
+        }
+
+        return candidates.max { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date < rhs.date }
+            return lhs.order < rhs.order
+        }?.url
+    }
+
+    /// La última review con decisión (aprobar, pedir cambios o descartada) de `login`.
+    /// Un COMMENTED posterior no cambia la decisión.
+    private static func latestDecision(in reviews: [GitHubReview], by login: String) -> GitHubReview? {
+        let decisionStates = Set(["APPROVED", "DISMISSED", "CHANGES_REQUESTED"])
+        let decisions = reviews.enumerated().filter { _, review in
+            review.user?.login.caseInsensitiveCompare(login) == .orderedSame
+                && decisionStates.contains(review.state)
+        }
+        return decisions.max(by: { lhs, rhs in
+            let leftDate = lhs.element.submittedAt ?? .distantPast
+            let rightDate = rhs.element.submittedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate < rightDate }
+            return lhs.offset < rhs.offset
+        })?.element
+    }
+
+    /// Quién tiene la PR aprobada ahora (su última decisión es APPROVED), sin el
+    /// autor, ordenados por login. Igual que `myApprovalStatus`, un approve que
+    /// GitHub mantiene en APPROVED tras nuevos commits sigue contando.
+    static func currentApprovers(in reviews: [GitHubReview], excluding author: String) -> [String] {
+        var seen = Set<String>()
+        let logins = reviews.compactMap(\.user?.login).filter {
+            $0.caseInsensitiveCompare(author) != .orderedSame && seen.insert($0.lowercased()).inserted
+        }
+        return logins
+            .filter { latestDecision(in: reviews, by: $0)?.state == "APPROVED" }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    static func myApprovalStatus(
+        in reviews: [GitHubReview],
+        by login: String,
+        currentHead: String?
+    ) -> MyApprovalStatus {
+        guard let latest = latestDecision(in: reviews, by: login) else {
+            return .none
+        }
+
+        switch latest.state {
+        case "APPROVED":
+            // GitHub pasa la review a DISMISSED cuando nuevos cambios invalidan el approve;
+            // si sigue en APPROVED (p. ej. tras un Update branch), el check sigue vigente.
+            return .approved
+        case "DISMISSED":
+            return .lost
+        default:
+            return .none
+        }
+    }
+
+    static func latestRecentApproval(
+        in reviews: [GitHubReview],
+        by login: String,
+        since cutoff: Date
+    ) -> Date? {
+        reviews
+            .filter { $0.user?.login.caseInsensitiveCompare(login) == .orderedSame && $0.state == "APPROVED" }
+            .compactMap(\.submittedAt)
+            .filter { $0 >= cutoff }
+            .max()
+    }
+}
+
+extension PullRequestItem {
+    /// Fila de «Mergeadas»: cualquier PR mergeada, la haya aprobado
+    /// `login` o no (la columna «Approve» indica si la aprobó).
+    static func merged(
+        pull: PullRequest,
+        repository: String,
+        login: String,
+        reviews: [GitHubReview],
+        issueComments: [GitHubComment],
+        inlineComments: [GitHubComment],
+        threads: [ReviewThreadInfo]
+    ) -> PullRequestItem {
+        let approvalDate = latestRecentApproval(in: reviews, by: login, since: .distantPast)
+        return PullRequestItem(
+            pullRequest: pull,
+            repository: repository,
+            currentUserLogin: login,
+            hasMyActivity: false,
+            hasMyComments: hasComments(
+                by: login, reviews: reviews, issueComments: issueComments, inlineComments: inlineComments
+            ),
+            latestMyCommentUrl: latestCommentURL(
+                by: login, reviews: reviews, issueComments: issueComments, inlineComments: inlineComments
+            ),
+            myApprovalStatus: myApprovalStatus(in: reviews, by: login, currentHead: nil),
+            findings: PullRequestFindings.summarize(threads: threads, pullRequestAuthor: pull.user.login),
+            myComments: PullRequestFindings.summarizeMine(threads: threads, login: login),
+            approvalDate: approvalDate,
+            humanReviewCount: 0,
+            hasCurrentHeadReviewByMe: false,
+            changesRequestedOnCurrentHead: false,
+            hasFixesAfterReview: false,
+            hasOtherCurrentHeadApproval: false,
+            isReviewRequested: false
+        )
+    }
+
+    /// Calcula los indicadores de una PR abierta a partir de su actividad.
+    /// `threads` se usa solo si la PR va en Comentadas o es mía (`needsFindings`).
+    static func open(
+        pull: PullRequest,
+        repository: String,
+        login: String,
+        reviews pullReviews: [GitHubReview],
+        issueComments conversation: [GitHubComment],
+        inlineComments codeComments: [GitHubComment],
+        threads: [ReviewThreadInfo]
+    ) -> PullRequestItem {
+        let isMe = { (user: GitHubUser?) in user?.login.caseInsensitiveCompare(login) == .orderedSame }
+        let hasActivity = pullReviews.contains { isMe($0.user) }
+            || conversation.contains { isMe($0.user) }
+            || codeComments.contains { isMe($0.user) }
+        let hasMyComments = hasComments(
+            by: login, reviews: pullReviews, issueComments: conversation, inlineComments: codeComments
+        )
+        let latestMyCommentUrl = latestCommentURL(
+            by: login, reviews: pullReviews, issueComments: conversation, inlineComments: codeComments
+        )
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now)!
+        let approvalDate = latestRecentApproval(in: pullReviews, by: login, since: cutoff)
+        let humans = pullReviews.filter {
+            guard let user = $0.user,
+                  user.login.caseInsensitiveCompare(pull.user.login) != .orderedSame else { return false }
+            return user.type != "Bot" && !user.login.hasSuffix("[bot]")
+        }
+        let currentHead = pull.head?.sha
+        let approvalStatus = myApprovalStatus(in: pullReviews, by: login, currentHead: currentHead)
+        let needsFindings = needsFindings(
+            for: pull, login: login,
+            hasMyActivity: hasActivity, hasMyComments: hasMyComments, myApprovalStatus: approvalStatus
+        )
+        let findings = needsFindings
+            ? PullRequestFindings.summarize(threads: threads, pullRequestAuthor: pull.user.login)
+            : nil
+        let myComments = needsFindings
+            ? PullRequestFindings.summarizeMine(threads: threads, login: login)
+            : nil
+        let latestMyReview = pullReviews
+            .filter { isMe($0.user) && $0.submittedAt != nil }
+            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        let latestHumanReview = humans
+            .filter { $0.submittedAt != nil }
+            .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        let latestMyReviewIsCurrent = latestMyReview?.commitId != nil
+            && latestMyReview?.commitId == currentHead
+        let hasCurrentHeadReviewByMe = latestMyReviewIsCurrent
+            && ["APPROVED", "COMMENTED"].contains(latestMyReview?.state ?? "")
+        let changesRequestedOnCurrentHead = currentHead != nil && humans.contains {
+            $0.state == "CHANGES_REQUESTED" && $0.commitId == currentHead
+        }
+        let hasFixesAfterReview = currentHead != nil
+            && latestHumanReview?.commitId != nil
+            && latestHumanReview?.commitId != currentHead
+        let hasOtherCurrentHeadApproval = humans.contains {
+            $0.state == "APPROVED" && $0.commitId != nil && $0.commitId == currentHead && !isMe($0.user)
+        }
+        return PullRequestItem(
+            pullRequest: pull,
+            repository: repository,
+            currentUserLogin: login,
+            hasMyActivity: hasActivity,
+            hasMyComments: hasMyComments,
+            latestMyCommentUrl: latestMyCommentUrl,
+            myApprovalStatus: approvalStatus,
+            findings: findings,
+            myComments: myComments,
+            approvers: currentApprovers(in: pullReviews, excluding: pull.user.login),
+            approverNames: Dictionary(
+                pullReviews.compactMap { review in
+                    review.user.flatMap { user in user.name.map { (user.login, $0) } }
+                },
+                uniquingKeysWith: { _, last in last }
+            ),
+            approvalDate: approvalDate,
+            humanReviewCount: Set(humans.compactMap { $0.user?.login.lowercased() }).count,
+            hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
+            changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
+            hasFixesAfterReview: hasFixesAfterReview,
+            hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
+            isReviewRequested: pull.requestedReviewers?.contains { isMe($0) } ?? false
+        )
+    }
+}
