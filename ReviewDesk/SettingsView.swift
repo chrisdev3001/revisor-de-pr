@@ -15,6 +15,8 @@ struct SettingsView: View {
             }
             ConnectionForm(onConnected: { dismiss() })
             Divider()
+            AutoRefreshPicker()
+            Divider()
             ReviewRulesForm()
             Divider()
             ReviewRequestTemplateForm()
@@ -22,6 +24,20 @@ struct SettingsView: View {
         .padding(24)
         .frame(width: 520)
         .onDisappear { model.applyRules() }
+    }
+}
+
+private struct AutoRefreshPicker: View {
+    @AppStorage(SettingsKey.autoRefreshMinutes) private var minutes = AutoRefresh.defaultMinutes
+
+    var body: some View {
+        Picker("Actualizar automáticamente", selection: $minutes) {
+            ForEach(AutoRefresh.options, id: \.self) { option in
+                Text(option == 0 ? "Nunca" : "Cada \(option) minutos").tag(option)
+            }
+        }
+        .fixedSize()
+        .help("En segundo plano, sin bloquear la ventana. Mergeadas solo se actualiza con «Actualizar».")
     }
 }
 

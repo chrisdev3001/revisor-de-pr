@@ -34,7 +34,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
   - Hecho cuando: hay tests de guardar, leer y de datos guardados no válidos.
 - [x] **11. Explicar por qué una PR no aparece en «Para revisar».** Un resumen como «12 ocultas: 5 por CI, 4 por conflictos, 3 por reglas», con un solo motivo por PR. `isCandidate` debe usar esa misma lógica, para que no se contradigan.
   - Hecho cuando: hay tests de cada motivo.
-- [ ] **12. Actualización automática en segundo plano.** Sin bloquear la ventana (el bloqueo queda para «Actualizar»), con intervalo configurable y opción de desactivarla. Si falla, conserva los datos; respeta los límites de GitHub.
+- [x] **12. Actualización automática en segundo plano.** Sin bloquear la ventana (el bloqueo queda para «Actualizar»), con intervalo configurable y opción de desactivarla. Si falla, conserva los datos; respeta los límites de GitHub.
   - Hecho cuando: hay tests de cuándo toca actualizar y cuándo no.
 
 ### Fase 4: lo que ya estaba pendiente

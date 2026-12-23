@@ -50,6 +50,12 @@ activos. Mergeadas no lleva número porque se carga por partes.
 Cada pestaña recuerda sus filtros y su orden al cerrar la app. Al cambiar de
 repositorio vuelven a los valores por defecto.
 
+Las PR abiertas se actualizan solas en segundo plano, sin bloquear la ventana ni
+mover la lista. El intervalo se elige en **Ajustes** (10 minutos por defecto, o
+**Nunca**). Si falla, se conservan los datos y se avisa al pie de la barra lateral;
+si GitHub indica un límite de peticiones, espera a que se restablezca. Mergeadas
+solo se actualiza con **Actualizar**.
+
 Atajos, también en la barra de menús: **⌘R** actualiza, **⌘1** a **⌘4** cambian de
 pestaña (en el orden de la barra lateral) y **⌘,** abre Ajustes.
 

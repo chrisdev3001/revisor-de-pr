@@ -180,6 +180,152 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertEqual(SavedFilters.load(for: "r", from: defaults), expected)
     }
 
+    // MARK: Actualización automática
+
+    /// Respuestas que cambian durante el test.
+    private final class Server: @unchecked Sendable {
+        var pulls = [1]
+        var failure: StubResponse?
+        var onOpenPage: () -> Void = {}
+
+        func reply(_ request: StubRequest) -> StubResponse {
+            guard request.isOpenPage else {
+                return request.isSearch
+                    ? .json(["data": ["search": ["issueCount": 0, "nodes": [Any]()] as [String: Any]]])
+                    : request.path == "/user" ? StubGitHub.user : .json([Any]())
+            }
+            onOpenPage()
+            return failure ?? StubGitHub.openPage(pulls.map { StubGitHub.pull($0) }, total: pulls.count)
+        }
+    }
+
+    private var openPageCount: Int { StubURLProtocol.requests.filter(\.isOpenPage).count }
+    private var later: Date { .now.addingTimeInterval(11 * 60) }
+
+    func testTheBackgroundRefreshBringsNewDataWithoutTouchingTheRest() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+        await model.loadMoreMerged()
+        XCTAssertEqual(model.mergedLimit, MergedSearch.pageSize)
+        // Un autor que ya no tiene PR: una carga manual lo quitaría del filtro.
+        model.candidateFilter.author = "eva"
+        server.pulls = [1, 2, 3]
+        var warnings = 0
+        let subscription = model.backgroundWillChange.sink { warnings += 1 }
+        var wasBlocked = false
+        let blocking = model.$isLoading.sink { wasBlocked = wasBlocked || $0 }
+
+        await model.refreshInBackgroundIfDue(now: later)
+
+        XCTAssertEqual(model.pullRequests.map(\.id), [1, 2, 3])
+        XCTAssertEqual(model.candidateFilter.author, "eva")
+        XCTAssertEqual(model.mergedLimit, MergedSearch.pageSize)
+        XCTAssertFalse(wasBlocked)
+        XCTAssertFalse(model.isRefreshingInBackground)
+        XCTAssertEqual(warnings, 1)
+        withExtendedLifetime((subscription, blocking)) {}
+    }
+
+    func testTheBackgroundRefreshWaitsForItsMoment() async {
+        let server = Server()
+        let model = model(server.reply)
+        // Antes de la primera carga no hay nada que actualizar.
+        await model.refreshInBackgroundIfDue(now: later)
+        XCTAssertEqual(openPageCount, 0)
+        await model.refresh()
+        XCTAssertEqual(openPageCount, 1)
+
+        await model.refreshInBackgroundIfDue(now: .now)
+        model.isShowingSettings = true
+        await model.refreshInBackgroundIfDue(now: later)
+        model.isShowingSettings = false
+        defaults.set(0, forKey: SettingsKey.autoRefreshMinutes)
+        await model.refreshInBackgroundIfDue(now: later)
+        defaults.removeObject(forKey: SettingsKey.autoRefreshMinutes)
+        // Otro repositorio escrito en Ajustes, pero aún sin conectar.
+        defaults.set("other", forKey: SettingsKey.repository)
+        await model.refreshInBackgroundIfDue(now: later)
+        XCTAssertEqual(openPageCount, 1)
+
+        defaults.set("project", forKey: SettingsKey.repository)
+        await model.refreshInBackgroundIfDue(now: later)
+        XCTAssertEqual(openPageCount, 2)
+    }
+
+    func testAFailedBackgroundRefreshKeepsTheData() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+
+        server.failure = StubResponse(status: 500)
+        await model.refreshInBackgroundIfDue(now: later)
+        XCTAssertEqual(model.pullRequests.map(\.id), [1])
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertNotNil(model.backgroundError)
+        XCTAssertNil(model.errorMessage)
+
+        // Tampoco un 401 echa de la app; pero la automática deja de insistir.
+        server.failure = StubResponse(status: 401)
+        await model.refreshInBackgroundIfDue(now: later.addingTimeInterval(11 * 60))
+        XCTAssertEqual(model.phase, .ready)
+        let count = openPageCount
+        await model.refreshInBackgroundIfDue(now: later.addingTimeInterval(1_000 * 60))
+        XCTAssertEqual(openPageCount, count)
+
+        server.failure = nil
+        await model.refresh()
+        XCTAssertNil(model.backgroundError)
+    }
+
+    /// Pulsa «Actualizar» mientras la automática espera la respuesta de GitHub.
+    private func refreshDuringTheBackgroundOne(_ model: ReviewDeskModel, _ server: Server) async {
+        let reached = expectation(description: "La automática ha pedido las PR")
+        server.onOpenPage = {
+            server.onOpenPage = {}
+            reached.fulfill()
+            // Da tiempo a que empiece la manual antes de responder.
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        let moment = later
+        let background = Task { await model.refreshInBackgroundIfDue(now: moment) }
+        await fulfillment(of: [reached], timeout: 5)
+        await model.refresh()
+        await background.value
+    }
+
+    func testACancelledBackgroundRefreshDoesNotReportItsError() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+        server.failure = StubResponse(status: 500)
+
+        await refreshDuringTheBackgroundOne(model, server)
+
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertNil(model.backgroundError)
+        XCTAssertEqual(model.pullRequests.map(\.id), [1])
+    }
+
+    func testAManualRefreshReplacesTheBackgroundOne() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+        server.pulls = [1, 2]
+        var warnings = 0
+        let subscription = model.backgroundWillChange.sink { warnings += 1 }
+
+        await refreshDuringTheBackgroundOne(model, server)
+
+        XCTAssertEqual(warnings, 0, "La automática cancelada no debe cambiar los datos")
+        XCTAssertEqual(model.pullRequests.map(\.id), [1, 2])
+        XCTAssertNil(model.backgroundError)
+        XCTAssertFalse(model.isRefreshingInBackground)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(openPageCount, 3)
+        withExtendedLifetime(subscription) {}
+    }
+
     func testTheSectionShortcutsFollowTheSidebarOrder() {
         XCTAssertEqual(ReviewSection.allCases.map(\.shortcut.character), ["1", "2", "3", "4"])
     }

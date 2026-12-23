@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum AppPhase: Equatable {
@@ -23,6 +24,13 @@ final class ReviewDeskModel: ObservableObject {
     @Published private(set) var isVerifying = false
     @Published private(set) var hasStoredToken = false
     @Published private(set) var lastUpdated: Date?
+    @Published private(set) var isRefreshingInBackground = false
+    /// Fallo de la última actualización automática; los datos siguen siendo los de antes.
+    @Published private(set) var backgroundError: String?
+    /// Emite justo antes de que una actualización automática cambie las PR.
+    let backgroundWillChange = PassthroughSubject<Void, Never>()
+    private var autoRefresh = AutoRefresh()
+    private var backgroundTask: Task<Void, Never>?
     @Published private(set) var progress: (done: Int, total: Int)?
     @Published var errorMessage: String? {
         didSet { errorDetails = nil }
@@ -139,12 +147,24 @@ final class ReviewDeskModel: ObservableObject {
             phase = .setup
             return
         }
+        startAutoRefresh()
         readStoredToken()
         guard token != nil else {
             phase = .setup
             return
         }
         await refresh()
+    }
+
+    /// Comprueba cada poco si toca actualizar, mientras la app esté abierta.
+    private func startAutoRefresh() {
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: AutoRefresh.checkInterval)
+                guard let self else { return }
+                await self.refreshInBackgroundIfDue()
+            }
+        }
     }
 
     private func readStoredToken() {
@@ -221,6 +241,7 @@ final class ReviewDeskModel: ObservableObject {
     func deleteToken() {
         do {
             try KeychainTokenStore.delete()
+            backgroundTask?.cancel()
             token = nil
             hasStoredToken = false
             tokenRejected = false
@@ -428,6 +449,9 @@ final class ReviewDeskModel: ObservableObject {
         }
         guard !isLoading else { return }
         isLoading = true
+        // La manual manda: la automática se descarta antes de empezar.
+        backgroundTask?.cancel()
+        await backgroundTask?.value
         errorMessage = nil
         notice = nil
         progress = nil
@@ -470,12 +494,52 @@ final class ReviewDeskModel: ObservableObject {
             reconcileCandidateFilter()
             loadedRepository = configuredRepository
             lastUpdated = .now
+            backgroundError = nil
+            autoRefresh.record(nil, at: .now)
             phase = .ready
         } catch {
+            autoRefresh.record(error, at: .now)
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             errorMessage = error.localizedDescription
             errorDetails = ErrorReport.details(for: error)
             phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
+        }
+    }
+
+    /// Actualiza sin bloquear la ventana si ha pasado el intervalo y no hay nada
+    /// que pueda interferir. No toca los filtros ni «Mergeadas» y, si falla,
+    /// conserva las PR que ya se ven.
+    func refreshInBackgroundIfDue(now: Date = .now) async {
+        guard autoRefresh.isDue(everyMinutes: AutoRefresh.minutes(from: defaults), at: now),
+              phase == .ready, !isBusy, !isShowingSettings, backgroundTask == nil,
+              let token, !tokenRejected,
+              let settings = try? ConnectionSettings.load(from: defaults),
+              loadedRepository == settings.key else { return }
+        isRefreshingInBackground = true
+        let task = Task { await refreshInBackground(token: token, settings: settings, startedAt: now) }
+        backgroundTask = task
+        await task.value
+        backgroundTask = nil
+        isRefreshingInBackground = false
+    }
+
+    private func refreshInBackground(token: String, settings: ConnectionSettings, startedAt now: Date) async {
+        do {
+            let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
+            let result = try await client.load(owner: settings.owner, repository: settings.repository)
+            // Cancelada por una carga manual o por eliminar el token: sus datos ya no valen.
+            guard !Task.isCancelled else { return }
+            let rules = ReviewRules.load(from: defaults)
+            backgroundWillChange.send()
+            login = result.login
+            pullRequests = result.items.map { $0.with(rules: rules) }
+            lastUpdated = now
+            backgroundError = nil
+            autoRefresh.record(nil, at: now)
+        } catch {
+            guard !Task.isCancelled else { return }
+            backgroundError = error.localizedDescription
+            autoRefresh.record(error, at: now)
         }
     }
 

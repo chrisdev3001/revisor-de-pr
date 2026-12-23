@@ -16,6 +16,7 @@ struct ReviewDeskView: View {
             .navigationTitle("Review Desk")
             // Para que el número no corte los títulos.
             .navigationSplitViewColumnWidth(min: 180, ideal: 190)
+            .safeAreaInset(edge: .bottom) { UpdateStatus() }
         } detail: {
             VStack(spacing: 0) {
                 sectionContent
@@ -163,6 +164,12 @@ struct ReviewDeskView: View {
                                 }
                             }
                         }
+                        .background(ScrollAnchor(
+                            rowIDs: CommentedGroup.allCases.flatMap { group in
+                                groups[group].map { ["\(group)"] + $0.map { "\($0.id)" } } ?? []
+                            },
+                            willChange: model.backgroundWillChange.eraseToAnyPublisher()
+                        ))
                     } else {
                         List(items) { item in
                             PullRequestRow(
@@ -175,12 +182,43 @@ struct ReviewDeskView: View {
                                 highlightsVisited: isCandidates
                             )
                         }
+                        .background(ScrollAnchor(
+                            rowIDs: items.map { "\($0.id)" },
+                            willChange: model.backgroundWillChange.eraseToAnyPublisher()
+                        ))
                     }
                 }
             }
             // Ancla filtros y tabla arriba aunque no haya filas que llenen la altura.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+    }
+}
+
+/// Al pie de la barra lateral: cuándo se actualizó y cómo va la automática.
+private struct UpdateStatus: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if model.isRefreshingInBackground {
+                ProgressView().controlSize(.mini)
+                Text("Actualizando…")
+            } else if let error = model.backgroundError {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Text("No se pudo actualizar")
+                    .help("Se muestran los datos de antes. \(error)")
+            } else if let lastUpdated = model.lastUpdated {
+                Text("Actualizado a las \(lastUpdated.formatted(date: .omitted, time: .shortened))")
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 }
 
