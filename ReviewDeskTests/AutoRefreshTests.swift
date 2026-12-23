@@ -61,8 +61,9 @@ final class AutoRefreshTests: XCTestCase {
     }
 
     func testAnUnknownIntervalFallsBackToTheDefault() {
-        let suite = "AutoRefreshTests-\(UUID().uuidString)"
+        let suite = "AutoRefreshTests"
         let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
 
         XCTAssertEqual(AutoRefresh.minutes(from: defaults), 10)

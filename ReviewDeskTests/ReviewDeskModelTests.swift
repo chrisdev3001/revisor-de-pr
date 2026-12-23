@@ -5,11 +5,12 @@ import XCTest
 @MainActor
 final class ReviewDeskModelTests: XCTestCase {
     private var defaults: UserDefaults!
-    /// Distinto en cada test: dos ejecuciones a la vez no se pisan los ajustes.
-    private let suite = "ReviewDeskModelTests-\(UUID().uuidString)"
+    /// Fijo: con un nombre distinto cada vez, macOS deja un archivo de preferencias por test.
+    private let suite = "ReviewDeskModelTests"
 
     override func setUp() async throws {
         defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
         defaults.set("acme", forKey: SettingsKey.owner)
         defaults.set("project", forKey: SettingsKey.repository)
     }
