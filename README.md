@@ -4,6 +4,8 @@ App nativa de macOS para consultar las PR de un repositorio de GitHub. Solo lee:
 peticiones `GET` a la API REST y consultas GraphQL (nunca mutations); abrir una
 PR se delega al navegador predeterminado.
 
+La ventana se abre ocupando todo el espacio disponible de la pantalla.
+
 ## Qué muestra
 
 - **Comentadas**: PR abiertas con review o comentario tuyo. Las columnas agrupan

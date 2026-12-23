@@ -11,9 +11,36 @@ struct ReviewDeskApp: App {
             RootView()
                 .environmentObject(model)
                 .frame(minWidth: 960, minHeight: 540)
+                .background(MaximizedAtLaunch())
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+/// Al abrir la app, la ventana ocupa todo el alto y ancho disponibles (sin tapar la
+/// barra de menús ni el Dock). Solo una vez: después se puede redimensionar.
+private struct MaximizedAtLaunch: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { WindowObserver() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class WindowObserver: NSView {
+        private static var isDone = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Los tests corren dentro de la app: no deben cambiar la ventana.
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+                  let window, !Self.isDone else { return }
+            Self.isDone = true
+            // En el siguiente ciclo, cuando SwiftUI ya ha aplicado su tamaño inicial.
+            // macOS puede haberla restaurado en pantalla completa: ahí no se toca.
+            DispatchQueue.main.async {
+                guard !window.styleMask.contains(.fullScreen),
+                      let screen = window.screen ?? NSScreen.main else { return }
+                window.setFrame(screen.visibleFrame, display: true)
+            }
         }
     }
 }
