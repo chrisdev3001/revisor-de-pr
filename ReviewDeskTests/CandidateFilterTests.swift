@@ -364,6 +364,63 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(commentedFilter.applyToCommented(to: all).map(\.id), [3, 4, 2])
     }
 
+    func testItIsMyTurnOnlyWhenTheHeadIsNewerThanMyLastReview() {
+        let onHead = opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: "head")])
+        XCTAssertTrue(onHead.belongsInCommented)
+        XCTAssertFalse(onHead.isMyTurn)
+
+        XCTAssertTrue(opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")]).isMyTurn)
+        XCTAssertTrue(opened(reviews: [review("MyUser", "APPROVED", at: 1, commit: "old")]).isMyTurn)
+
+        // Cuenta mi última review, no la primera ni el orden en que llegan.
+        XCTAssertFalse(opened(reviews: [
+            review("myuser", "COMMENTED", at: 2, commit: "head"),
+            review("myuser", "CHANGES_REQUESTED", at: 1, commit: "old")
+        ]).isMyTurn)
+        // La review de otra persona no cuenta como mía.
+        XCTAssertTrue(opened(reviews: [
+            review("myuser", "COMMENTED", at: 1, commit: "old"),
+            review("ana", "APPROVED", at: 2, commit: "head")
+        ]).isMyTurn)
+    }
+
+    func testItIsNotMyTurnWhenTheReviewedCommitIsUnknown() {
+        // Solo comentarios, sin review: no se sabe qué commit vi.
+        let onlyComments = opened(issueComments: [GitHubComment(user: GitHubUser(login: "myuser", type: "User"))])
+        XCTAssertTrue(onlyComments.belongsInCommented)
+        XCTAssertFalse(onlyComments.isMyTurn)
+        XCTAssertFalse(opened(reviews: [review("myuser", "COMMENTED", at: 1, commit: nil)]).isMyTurn)
+        XCTAssertFalse(opened(head: nil, reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")]).isMyTurn)
+    }
+
+    func testMyOwnPullRequestIsNeverMyTurnToReview() {
+        let mine = opened(author: "myuser", reviews: [review("myuser", "COMMENTED", at: 1, commit: "old")])
+        XCTAssertTrue(mine.belongsInMine)
+        XCTAssertFalse(mine.isMyTurn)
+    }
+
+    func testMyTurnCanGoFirstInCommentedAfterTheLostApprovals() {
+        let old = review("myuser", "COMMENTED", at: 1, commit: "old")
+        let all = [
+            opened(number: 1, reviews: [review("myuser", "COMMENTED", at: 1, commit: "head")]),
+            opened(number: 2, reviews: [old]),
+            opened(number: 3, reviews: [review("myuser", "DISMISSED", at: 1, commit: "old")]),
+            opened(number: 4, reviews: [old])
+        ]
+        var filter = CandidateFilter(draftFilter: .all, sortOrder: .createdOldestFirst)
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [1, 2, 3, 4])
+        XCTAssertEqual(filter.commentedGroup(of: all[1]), .rest)
+        XCTAssertEqual(filter.myTurnCount(in: all), 3)
+
+        filter.prioritizeMyTurn = true
+        XCTAssertTrue(filter.hasActiveFilters(defaultDraft: .all))
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [2, 3, 4, 1])
+
+        filter.prioritizeLostApproval = true
+        XCTAssertEqual(filter.applyToCommented(to: all).map(\.id), [3, 2, 4, 1])
+        XCTAssertEqual(all.map(filter.commentedGroup), [.rest, .myTurn, .lostApproval, .myTurn])
+    }
+
     func testMyPullRequestsAppearOnlyInTheMineTab() {
         let all = [
             item(number: 1, authorLogin: "myuser"),
@@ -522,6 +579,35 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertTrue(pending.approvalHelpText?.hasPrefix("Perdió tu aprobación y tiene trabajo por hacer") == true)
         XCTAssertFalse(pending.hasMyActiveApproval)
         XCTAssertFalse(item(hasMyComments: true).hasMyActiveApproval)
+    }
+
+    private func review(_ login: String, _ state: String, at time: TimeInterval, commit: String?) -> GitHubReview {
+        GitHubReview(
+            user: GitHubUser(login: login, type: "User"), state: state,
+            submittedAt: Date(timeIntervalSince1970: time), commitId: commit
+        )
+    }
+
+    /// PR abierta con sus indicadores calculados a partir de la actividad.
+    private func opened(
+        number: Int = 42,
+        author: String = "contributor",
+        head: String? = "head",
+        reviews: [GitHubReview] = [],
+        issueComments: [GitHubComment] = []
+    ) -> PullRequestItem {
+        let pull = PullRequest(
+            number: number, title: "PR \(number)", state: "open",
+            createdAt: Date(timeIntervalSince1970: Double(number)), updatedAt: nil,
+            user: GitHubUser(login: author, type: "User"),
+            htmlUrl: URL(string: "https://github.com/acme/project/pull/\(number)")!,
+            draft: false, additions: 20, deletions: 10, changedFiles: 2, mergeableState: "clean",
+            head: head.map(PullHead.init), labels: [], milestone: nil, requestedReviewers: [], ciStatus: .success
+        )
+        return .open(
+            pull: pull, repository: "acme/project", login: "myuser",
+            reviews: reviews, issueComments: issueComments, inlineComments: [], threads: []
+        )
     }
 
     private func item(

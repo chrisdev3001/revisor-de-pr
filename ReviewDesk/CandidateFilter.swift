@@ -83,6 +83,20 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+/// Apartados de «Comentadas» cuando se pide poner algo arriba, en su orden.
+enum CommentedGroup: Int, CaseIterable, Identifiable {
+    case lostApproval, myTurn, rest
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .lostApproval: "Approve perdido"
+        case .myTurn: "Te toca"
+        case .rest: "Resto comentadas"
+        }
+    }
+}
+
 struct CandidateFilter: Equatable {
     static let approvedDefault = CandidateFilter(draftFilter: .all, sortOrder: .approvedNewestFirst)
 
@@ -91,6 +105,7 @@ struct CandidateFilter: Equatable {
     var draftFilter: DraftFilter = .readyOnly
     var sortOrder: CandidateSortOrder = .createdOldestFirst
     var prioritizeLostApproval = false
+    var prioritizeMyTurn = false
     /// Texto que debe contener el título, en cualquier parte (como LIKE %texto%); vacío = todas.
     var titlePrefix = ""
 
@@ -110,6 +125,7 @@ struct CandidateFilter: Equatable {
             || draftFilter != defaultDraft
             || sortOrder != defaultSort
             || prioritizeLostApproval
+            || prioritizeMyTurn
     }
 
     func matchesDraft(_ pullRequest: PullRequest) -> Bool {
@@ -144,18 +160,22 @@ struct CandidateFilter: Equatable {
             matchesAuthor(item.pullRequest) && matchesMilestone(item.pullRequest)
                 && matchesTitle(item.pullRequest)
         }
-        return sort(filtered, prioritizeLostApproval: false)
+        return sort(filtered)
     }
 
     func lostApprovalCount(in items: [PullRequestItem]) -> Int {
-        items.filter { item in
-            item.belongsInCommented
-                && item.hasLostMyApproval
-                && matchesDraft(item.pullRequest)
-                && matchesAuthor(item.pullRequest)
-                && matchesMilestone(item.pullRequest)
-                && matchesTitle(item.pullRequest)
-        }.count
+        applyToCommented(to: items).filter(\.hasLostMyApproval).count
+    }
+
+    func myTurnCount(in items: [PullRequestItem]) -> Int {
+        applyToCommented(to: items).filter(\.isMyTurn).count
+    }
+
+    /// Apartado de una PR de «Comentadas» según lo que se haya pedido poner arriba.
+    func commentedGroup(of item: PullRequestItem) -> CommentedGroup {
+        if prioritizeLostApproval && item.hasLostMyApproval { return .lostApproval }
+        if prioritizeMyTurn && item.isMyTurn { return .myTurn }
+        return .rest
     }
 
     func apply(to items: [PullRequestItem]) -> [PullRequestItem] {
@@ -165,7 +185,7 @@ struct CandidateFilter: Equatable {
                 && matchesMilestone(item.pullRequest)
                 && matchesTitle(item.pullRequest)
         }
-        return sort(filtered, prioritizeLostApproval: false)
+        return sort(filtered)
     }
 
     func applyToCommented(to items: [PullRequestItem]) -> [PullRequestItem] {
@@ -176,7 +196,7 @@ struct CandidateFilter: Equatable {
                 && matchesMilestone(item.pullRequest)
                 && matchesTitle(item.pullRequest)
         }
-        return sort(filtered, prioritizeLostApproval: prioritizeLostApproval)
+        return sort(filtered) { commentedGroup(of: $0).rawValue }
     }
 
     func applyToMine(to items: [PullRequestItem]) -> [PullRequestItem] {
@@ -187,14 +207,16 @@ struct CandidateFilter: Equatable {
                 && matchesMilestone(item.pullRequest)
                 && matchesTitle(item.pullRequest)
         }
-        return sort(filtered, prioritizeLostApproval: false)
+        return sort(filtered)
     }
 
-    private func sort(_ items: [PullRequestItem], prioritizeLostApproval: Bool) -> [PullRequestItem] {
+    /// `group`: las de menor valor van antes, sea cual sea el orden elegido.
+    private func sort(
+        _ items: [PullRequestItem],
+        group: (PullRequestItem) -> Int = { _ in 0 }
+    ) -> [PullRequestItem] {
         items.sorted { lhs, rhs in
-            if prioritizeLostApproval && lhs.hasLostMyApproval != rhs.hasLostMyApproval {
-                return lhs.hasLostMyApproval
-            }
+            if group(lhs) != group(rhs) { return group(lhs) < group(rhs) }
             if sortOrder == .recommended && lhs.recommendationScore != rhs.recommendationScore {
                 return lhs.recommendationScore > rhs.recommendationScore
             }

@@ -33,6 +33,40 @@ private struct FilterChipLabel: View {
     }
 }
 
+/// Interruptor para poner arriba un tipo de PR, con cuántas hay.
+private struct PriorityToggle: View {
+    let icon: String
+    let title: String
+    let count: Int
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            Text(title)
+                .font(.callout)
+
+            Text("\(count)")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    isOn ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.08),
+                    in: Capsule()
+                )
+                .foregroundStyle(isOn ? Color.accentColor : .secondary)
+
+            Toggle(title, isOn: $isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+        }
+    }
+}
+
 struct PullRequestFilterBar: View {
     @Binding var filter: CandidateFilter
     let authors: [String]
@@ -40,7 +74,9 @@ struct PullRequestFilterBar: View {
     let resultCount: Int
     let defaultDraft: DraftFilter
     let defaultSort: CandidateSortOrder
+    /// Solo «Comentadas»: cuántas PR hay de cada tipo que se puede poner arriba.
     var lostApprovalCount: Int?
+    var myTurnCount: Int?
     /// «Aprobadas» lo oculta: una PR mergeada nunca está en draft.
     var showsDraftFilter = true
     /// «Mis PR» lo oculta: todas son del mismo autor.
@@ -207,32 +243,22 @@ struct PullRequestFilterBar: View {
             }
 
             HStack(spacing: 10) {
+                if let myTurnCount {
+                    PriorityToggle(
+                        icon: "arrow.triangle.2.circlepath",
+                        title: "Te toca primero",
+                        count: myTurnCount,
+                        isOn: $filter.prioritizeMyTurn
+                    )
+                    .help("Muestra primero las PR con commits nuevos desde tu review")
+                }
                 if let lostApprovalCount {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.badge.xmark")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-
-                        Text("Approve perdido primero")
-                            .font(.callout)
-
-                        Text("\(lostApprovalCount)")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                filter.prioritizeLostApproval
-                                    ? Color.accentColor.opacity(0.2)
-                                    : Color.primary.opacity(0.08),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(filter.prioritizeLostApproval ? Color.accentColor : .secondary)
-
-                        Toggle("", isOn: $filter.prioritizeLostApproval)
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                            .controlSize(.small)
-                    }
+                    PriorityToggle(
+                        icon: "checkmark.circle.badge.xmark",
+                        title: "Approve perdido primero",
+                        count: lostApprovalCount,
+                        isOn: $filter.prioritizeLostApproval
+                    )
                     .help("Muestra primero las PR que han perdido tu aprobación")
                 }
 

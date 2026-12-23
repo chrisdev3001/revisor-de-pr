@@ -96,6 +96,9 @@ struct ReviewDeskView: View {
                     lostApprovalCount: selection == .commented
                         ? currentFilter.lostApprovalCount(in: model.pullRequests)
                         : nil,
+                    myTurnCount: selection == .commented
+                        ? currentFilter.myTurnCount(in: model.pullRequests)
+                        : nil,
                     showsAuthorFilter: !isMine,
                     sortOrders: isCandidates ? CandidateSortOrder.candidateOptions : CandidateSortOrder.openOptions
                 )
@@ -130,46 +133,29 @@ struct ReviewDeskView: View {
                         PullRequestTableHeader(showsActionColumn: !isMine, showsApprovers: isMine)
                         Divider()
                     }
-                    if selection == .commented && currentFilter.prioritizeLostApproval {
-                        let lost = items.filter(\.hasLostMyApproval)
-                        let others = items.filter { !$0.hasLostMyApproval }
+                    if selection == .commented
+                        && (currentFilter.prioritizeLostApproval || currentFilter.prioritizeMyTurn) {
+                        let groups = Dictionary(grouping: items, by: currentFilter.commentedGroup)
                         List {
-                            if !lost.isEmpty {
-                                Section {
-                                    ForEach(lost) { item in
-                                        PullRequestRow(
-                                            item: item,
-                                            showStatusColumns: true,
-                                            showsUpdatedDate: showsUpdated,
-                                            showsActionColumn: true
-                                        )
+                            ForEach(CommentedGroup.allCases) { group in
+                                if let groupItems = groups[group] {
+                                    Section {
+                                        ForEach(groupItems) { item in
+                                            PullRequestRow(
+                                                item: item,
+                                                showStatusColumns: true,
+                                                showsUpdatedDate: showsUpdated,
+                                                showsActionColumn: true
+                                            )
+                                        }
+                                    } header: {
+                                        HStack(spacing: 6) {
+                                            Text(group.title)
+                                            Text("(\(groupItems.count))")
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .font(.caption.weight(.semibold))
                                     }
-                                } header: {
-                                    HStack(spacing: 6) {
-                                        Text("Approve perdido")
-                                        Text("(\(lost.count))")
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                }
-                            }
-                            if !others.isEmpty {
-                                Section {
-                                    ForEach(others) { item in
-                                        PullRequestRow(
-                                            item: item,
-                                            showStatusColumns: true,
-                                            showsUpdatedDate: showsUpdated,
-                                            showsActionColumn: true
-                                        )
-                                    }
-                                } header: {
-                                    HStack(spacing: 6) {
-                                        Text("Resto comentadas")
-                                        Text("(\(others.count))")
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .font(.caption.weight(.semibold))
                                 }
                             }
                         }

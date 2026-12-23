@@ -160,6 +160,11 @@ struct PullRequestRow: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    if item.isMyTurn {
+                        Label("Commits nuevos desde tu review", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                     if let reason = item.reason {
                         Text(reason)
                             .font(.caption)

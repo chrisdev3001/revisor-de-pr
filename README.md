@@ -12,6 +12,8 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   lo relacionado: **Comentarios** (hallazgos y comentarios tuyos), **Estado** (CI
   y conflictos) y **Approve**, que muestra «Tiene tu approve» si sigue vigente
   (en naranja si queda trabajo pendiente) y, si no, el botón **Aprobar**.
+  Las PR con «Commits nuevos desde tu review» se pueden poner arriba con **Te toca
+  primero**; si solo dejaste comentarios, sin review, no se marcan.
 - **Para revisar**: PR candidatas. Excluye propias, draft, bots de dependencias,
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas; el orden **Recomendadas** pone arriba las que más conviene revisar,

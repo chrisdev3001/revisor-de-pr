@@ -154,6 +154,9 @@ struct PullRequestItem: Identifiable {
     let hasCurrentHeadReviewByMe: Bool
     let changesRequestedOnCurrentHead: Bool
     let hasFixesAfterReview: Bool
+    /// El head actual no es el commit de mi última review. Falso si no se sabe
+    /// (sin review mía, o sin alguno de los dos commits).
+    var hasCommitsSinceMyReview = false
     let hasOtherCurrentHeadApproval: Bool
     let isReviewRequested: Bool
     var rules: ReviewRules = .default
@@ -217,6 +220,8 @@ struct PullRequestItem: Identifiable {
     var isMine: Bool {
         pullRequest.user.login.caseInsensitiveCompare(currentUserLogin) == .orderedSame
     }
+    /// «Te toca»: hay commits que aún no he revisado en una PR de «Comentadas».
+    var isMyTurn: Bool { belongsInCommented && hasCommitsSinceMyReview }
     var belongsInMine: Bool { pullRequest.state == "open" && isMine }
     /// Los hilos se cargan para «Comentadas» y para «Mis PR»; en las mías hacen
     /// falta aunque todavía no haya respondido a nadie.
@@ -509,6 +514,9 @@ extension PullRequestItem {
             .max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
         let latestMyReviewIsCurrent = latestMyReview?.commitId != nil
             && latestMyReview?.commitId == currentHead
+        let hasCommitsSinceMyReview = currentHead != nil
+            && latestMyReview?.commitId != nil
+            && !latestMyReviewIsCurrent
         let hasCurrentHeadReviewByMe = latestMyReviewIsCurrent
             && ["APPROVED", "COMMENTED"].contains(latestMyReview?.state ?? "")
         let changesRequestedOnCurrentHead = currentHead != nil && humans.contains {
@@ -542,6 +550,7 @@ extension PullRequestItem {
             hasCurrentHeadReviewByMe: hasCurrentHeadReviewByMe,
             changesRequestedOnCurrentHead: changesRequestedOnCurrentHead,
             hasFixesAfterReview: hasFixesAfterReview,
+            hasCommitsSinceMyReview: hasCommitsSinceMyReview,
             hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
             isReviewRequested: pull.requestedReviewers?.contains { isMe($0) } ?? false
         )
