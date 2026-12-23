@@ -38,6 +38,13 @@ struct GitHubClient: Sendable {
         try await get("/user")
     }
 
+    /// Mis equipos como «organización/equipo» en minúsculas, o nil si no se pueden
+    /// leer (falta permiso): la carga sigue sin saber si una petición es a mi equipo.
+    private func currentUserTeams() async -> Set<String>? {
+        guard let teams: [GitHubTeam] = try? await getAllPages("/user/teams?per_page=100") else { return nil }
+        return Set(teams.flatMap(\.combinedSlugs).map { $0.lowercased() })
+    }
+
     func load(
         owner: String,
         repository: String,
@@ -49,10 +56,28 @@ struct GitHubClient: Sendable {
         var items: [PullRequestItem] = []
         var cursor: String? = nil
         var pageSize = Self.pullRequestsPageSize
+        var includesTeams = true
+        // Se piden una sola vez, y solo si alguna PR espera a un equipo.
+        var myTeams: Set<String>? = []
+        var hasAskedForTeams = false
         repeat {
             let page: (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?)
             (page, pageSize) = try await GraphQLPageSize.retryingOnTimeout(startingAt: pageSize) { size in
-                try await fetchOpenPullRequests(owner: owner, repository: repository, cursor: cursor, pageSize: size)
+                do {
+                    return try await fetchOpenPullRequests(
+                        owner: owner, repository: repository, cursor: cursor, pageSize: size, includesTeams: includesTeams
+                    )
+                } catch let error as GitHubError where includesTeams && error.isGraphQLWithoutData {
+                    // Sin permiso para leer equipos GitHub puede rechazar toda la consulta.
+                    includesTeams = false
+                    return try await fetchOpenPullRequests(
+                        owner: owner, repository: repository, cursor: cursor, pageSize: size, includesTeams: false
+                    )
+                }
+            }
+            if !hasAskedForTeams, page.connection.items.contains(where: { $0.pullRequest.requestedTeams?.isEmpty == false }) {
+                hasAskedForTeams = true
+                myTeams = await currentUserTeams()
             }
             var incomplete: [PullRequest] = []
             for node in page.connection.items {
@@ -64,15 +89,15 @@ struct GitHubClient: Sendable {
                     items.append(PullRequestItem.open(
                         pull: pull, repository: fullName, login: login,
                         reviews: node.reviewList, issueComments: node.issueComments,
-                        inlineComments: node.inlineComments, threads: node.threads
+                        inlineComments: node.inlineComments, threads: node.threads, myTeams: myTeams
                     ))
                 } else {
                     incomplete.append(pull)
                 }
             }
             // PR con más actividad de la que trae la consulta: se completan por REST.
-            items += try await forEachConcurrently(incomplete) { pull in
-                try await loadActivity(of: pull, owner: owner, repository: repository, login: login)
+            items += try await forEachConcurrently(incomplete) { [myTeams] pull in
+                try await loadActivity(of: pull, owner: owner, repository: repository, login: login, myTeams: myTeams)
             }
             await onPage(items, max(page.connection.totalCount ?? 0, items.count))
             cursor = page.connection.nextCursor(pageSize: pageSize)
@@ -115,7 +140,8 @@ struct GitHubClient: Sendable {
 
     /// Consulta GraphQL de solo lectura: una página de PR abiertas con su
     /// actividad, tamaño, conflictos, reviews solicitadas y el CI del último commit.
-    static func openPullRequestsQuery(pageSize: Int) -> String { """
+    /// `includesTeams` pide el nombre de los equipos, que requiere permiso de la organización.
+    static func openPullRequestsQuery(pageSize: Int, includesTeams: Bool) -> String { """
     query($owner: String!, $name: String!, $cursor: String) {
       repository(owner: $owner, name: $name) {
         pullRequests(states: OPEN, first: \(pageSize), after: $cursor,
@@ -126,7 +152,9 @@ struct GitHubClient: Sendable {
             ...Activity
             additions deletions changedFiles
             mergeable mergeStateStatus headRefOid
-            reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+            reviewRequests(first: 100) { nodes { requestedReviewer {
+              __typename ... on User { login } \(includesTeams ? "... on Team { combinedSlug }" : "")
+            } } }
             commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
           }
         }
@@ -150,12 +178,13 @@ struct GitHubClient: Sendable {
         owner: String,
         repository: String,
         cursor: String?,
-        pageSize: Int
+        pageSize: Int,
+        includesTeams: Bool
     ) async throws -> (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?) {
         var variables: [String: Any] = ["owner": owner, "name": repository]
         if let cursor { variables["cursor"] = cursor }
         let payload = try JSONSerialization.data(withJSONObject: [
-            "query": Self.openPullRequestsQuery(pageSize: pageSize),
+            "query": Self.openPullRequestsQuery(pageSize: pageSize, includesTeams: includesTeams),
             "variables": variables
         ])
         let (data, http) = try await postGraphQL(payload)
@@ -174,7 +203,7 @@ struct GitHubClient: Sendable {
             throw GitHubError.fromGraphQL(http, message: errors.first?.message)
         }
         // Datos parciales: GitHub deja en null lo que no pudo leer (p. ej. el CI sin permiso).
-        let partialError = response.errors?.first.map { "GitHub no devolvió todos los datos: «\($0.message)»" }
+        let partialError = response.errors?.first { !$0.isAboutReviewRequests }.map { "GitHub no devolvió todos los datos: «\($0.message)»" }
         return (connection, partialError)
     }
 
@@ -235,13 +264,14 @@ struct GitHubClient: Sendable {
         of pull: PullRequest,
         owner: String,
         repository: String,
-        login: String
+        login: String,
+        myTeams: Set<String>?
     ) async throws -> PullRequestItem {
         let activity = try await restActivity(of: pull.number, owner: owner, repository: repository)
         return PullRequestItem.open(
             pull: pull, repository: "\(owner)/\(repository)", login: login,
             reviews: activity.reviews, issueComments: activity.issueComments,
-            inlineComments: activity.inlineComments, threads: activity.threads
+            inlineComments: activity.inlineComments, threads: activity.threads, myTeams: myTeams
         )
     }
 

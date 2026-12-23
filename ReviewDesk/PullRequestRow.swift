@@ -239,10 +239,10 @@ struct PullRequestRow: View {
                     .foregroundStyle(.orange)
                     .help(mentions(item.changesRequestedBy))
             }
-            if !item.awaitedReviewers.isEmpty {
-                Label("Esperando a \(mentions(item.awaitedReviewers))", systemImage: "hourglass")
+            if let awaited = item.awaitedText {
+                Label("Esperando a \(awaited)", systemImage: "hourglass")
                     .foregroundStyle(.secondary)
-                    .help(mentions(item.awaitedReviewers))
+                    .help(awaited)
             }
         }
         .font(.caption)

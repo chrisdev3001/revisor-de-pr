@@ -42,6 +42,10 @@ struct PullRequest: Decodable {
     let labels: [GitHubLabel]
     let milestone: GitHubMilestone?
     let requestedReviewers: [GitHubUser]?
+    /// Equipos a los que se ha pedido review, como «organización/equipo».
+    var requestedTeams: [String]? = nil
+    /// Peticiones que GitHub no deja leer: un equipo, sin permiso para ver cuál.
+    var unreadableReviewRequests: Int? = nil
     var ciStatus: CIStatus?
     var ciError: String?
     /// Solo en «Mergeadas»: cuándo se mergeó, quién lo hizo y en qué rama.
@@ -59,6 +63,18 @@ struct GitHubUser: Decodable {
     var name: String? = nil
 }
 
+/// Equipo del usuario conectado (`GET /user/teams`).
+struct GitHubTeam: Decodable {
+    struct Parent: Decodable { let slug: String }
+    let slug: String
+    let organization: GitHubUser
+    let parent: Parent?
+
+    /// Este equipo y el que lo contiene: una petición al de arriba también me llega.
+    var combinedSlugs: [String] {
+        ([slug] + [parent?.slug].compactMap { $0 }).map { "\(organization.login)/\($0)" }
+    }
+}
 struct GitHubLabel: Decodable { let name: String }
 struct GitHubMilestone: Decodable, Hashable { let title: String }
 

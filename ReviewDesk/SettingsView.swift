@@ -124,7 +124,7 @@ struct ConnectionForm: View {
                 text: $token
             )
             .textFieldStyle(.roundedBorder)
-            Text("Se aceptan tokens fine-grained y clásicos. Recomendado: fine-grained con Pull requests: Read y Commit statuses: Read. Un token clásico con scope repo también permite escritura y acceso a otros repositorios, aunque esta app solo realiza lecturas. La organización puede requerir aprobación o SSO.")
+            Text("Se aceptan tokens fine-grained y clásicos. Recomendado: fine-grained con Pull requests, Checks y Commit statuses en Read (y Members: Read de la organización para ver las reviews pedidas a tus equipos). Un token clásico con scope repo también permite escritura y acceso a otros repositorios, aunque esta app solo realiza lecturas. La organización puede requerir aprobación o SSO.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let error = model.errorMessage {

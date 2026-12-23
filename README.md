@@ -92,6 +92,10 @@ Developer settings › Personal access tokens › Fine-grained tokens:
   | **Commit statuses** | Commit statuses del CI |
   | **Metadata** | Obligatorio; GitHub lo añade solo |
 
+- **Organization permissions** (opcional): **Members** en **Read-only**, para saber
+  si una review pedida a un equipo es para ti. Sin él la app funciona igual y
+  muestra esas peticiones «sin confirmar».
+
 Ningún otro permiso hace falta, y ninguno debe ser de escritura. El CI sale de
 `statusCheckRollup`, que junta check runs y commit statuses: si falta **Checks**
 o **Commit statuses**, el CI puede quedar «sin confirmar».
@@ -101,7 +105,8 @@ GitHub responderá 403. Algunas organizaciones también deben aprobar los tokens
 fine-grained antes de que funcionen.
 
 Con un PAT clásico basta el scope `repo` en repositorios privados (ninguno en
-públicos), pero **no es de solo lectura**; la app solo lee, aun así.
+públicos), pero **no es de solo lectura**; la app solo lee, aun así. Para las
+reviews pedidas a tus equipos añade `read:org`.
 
 Sin token, o si GitHub lo rechaza (401), se muestra la pantalla de conexión. Un
 token nuevo se valida con `GET /user` antes de guardarlo. Eliminarlo de la app

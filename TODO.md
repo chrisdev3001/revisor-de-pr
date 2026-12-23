@@ -23,7 +23,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
   - Hecho cuando: hay tests con review sobre el head actual, sobre uno anterior y sin review (solo comentarios: no se marca, porque no se sabe).
 - [x] **6. Estado de review en «Mis PR».** Mostrar quién pidió cambios, a quién se espera y si está «Lista para mergear». Una señal sin confirmar (CI, conflictos) nunca cuenta como lista.
   - Hecho cuando: hay tests de cada estado.
-- [ ] **7. Reviews pedidas a mis equipos.** La consulta solo pide `... on User` en `requestedReviewer`; las peticiones a equipos (p. ej. por CODEOWNERS) no cuentan como pedidas a mí. Si falta permiso para leer los equipos, la carga debe seguir funcionando.
+- [x] **7. Reviews pedidas a mis equipos.** La consulta solo pide `... on User` en `requestedReviewer`; las peticiones a equipos (p. ej. por CODEOWNERS) no cuentan como pedidas a mí. Si falta permiso para leer los equipos, la carga debe seguir funcionando.
   - Hecho cuando: hay tests con y sin permiso, y el README indica qué permiso necesita el token.
 
 ### Fase 3: uso diario

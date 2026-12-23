@@ -156,6 +156,12 @@ enum GitHubError: LocalizedError {
         return false
     }
 
+    /// GraphQL respondió bien, pero solo con errores y sin datos.
+    var isGraphQLWithoutData: Bool {
+        if case .server(let details) = self { return (200..<300).contains(details.statusCode) }
+        return false
+    }
+
     var isUnauthorized: Bool {
         if case .unauthorized = self { return true }
         return false

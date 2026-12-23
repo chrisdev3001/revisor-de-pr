@@ -160,7 +160,12 @@ struct PullRequestItem: Identifiable {
     /// (sin review mía, o sin alguno de los dos commits).
     var hasCommitsSinceMyReview = false
     let hasOtherCurrentHeadApproval: Bool
+    /// Me han pedido review a mí o a uno de mis equipos.
     let isReviewRequested: Bool
+    /// El equipo mío al que se la han pedido, si no es a mí directamente.
+    var requestedTeamOfMine: String? = nil
+    /// Hay una petición a un equipo y no se sabe si es mío (falta permiso).
+    var hasUnconfirmedTeamRequest = false
     var rules: ReviewRules = .default
 
     var id: Int { pullRequest.number }
@@ -213,7 +218,17 @@ struct PullRequestItem: Identifiable {
         }
     }
     /// A quién se le ha pedido review y aún no ha respondido.
-    var awaitedReviewers: [String] { pullRequest.requestedReviewers?.map(\.login) ?? [] }
+    var awaitedReviewers: [String] {
+        (pullRequest.requestedReviewers?.map(\.login) ?? []) + (pullRequest.requestedTeams ?? [])
+    }
+    /// «@ana, @acme/web, un equipo sin confirmar», o nil si no se espera a nadie.
+    var awaitedText: String? {
+        var names = awaitedReviewers.map { "@\($0)" }
+        if let unreadable = pullRequest.unreadableReviewRequests, unreadable > 0 {
+            names.append(unreadable == 1 ? "un equipo sin confirmar" : "\(unreadable) equipos sin confirmar")
+        }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
     /// Lo que impide dar mi PR por lista para mergear. Una señal sin confirmar
     /// también lo impide: nunca cuenta como correcta.
     var mergeBlockers: [String] {
@@ -282,7 +297,15 @@ struct PullRequestItem: Identifiable {
             : "conflictos sin confirmar"
         let reviews = humanReviewCount == 0 ? "sin reviews humanas" : "\(humanReviewCount) reviewer(s) humano(s)"
         let followUp = hasFixesAfterReview ? "re-review: commits posteriores a reviews" : nil
-        let requested = isReviewRequested ? "te han pedido review" : nil
+        let requested: String? = if let requestedTeamOfMine {
+            "han pedido review a tu equipo \(requestedTeamOfMine)"
+        } else if isReviewRequested {
+            "te han pedido review"
+        } else if hasUnconfirmedTeamRequest {
+            "review pedida a un equipo, sin confirmar si es tuyo"
+        } else {
+            nil
+        }
         return ([sizeLabel, ci, conflicts, reviews, followUp, requested].compactMap { $0 }).joined(separator: " · ")
     }
 
@@ -505,6 +528,8 @@ extension PullRequestItem {
 
     /// Calcula los indicadores de una PR abierta a partir de su actividad.
     /// `threads` se usa solo si la PR va en Comentadas o es mía (`needsFindings`).
+    /// `myTeams` son mis equipos («organización/equipo», en minúsculas), o nil si
+    /// no se pudieron leer.
     static func open(
         pull: PullRequest,
         repository: String,
@@ -512,7 +537,8 @@ extension PullRequestItem {
         reviews pullReviews: [GitHubReview],
         issueComments conversation: [GitHubComment],
         inlineComments codeComments: [GitHubComment],
-        threads: [ReviewThreadInfo]
+        threads: [ReviewThreadInfo],
+        myTeams: Set<String>? = []
     ) -> PullRequestItem {
         let isMe = { (user: GitHubUser?) in user?.login.caseInsensitiveCompare(login) == .orderedSame }
         let hasActivity = pullReviews.contains { isMe($0.user) }
@@ -565,6 +591,14 @@ extension PullRequestItem {
         let hasOtherCurrentHeadApproval = humans.contains {
             $0.state == "APPROVED" && $0.commitId != nil && $0.commitId == currentHead && !isMe($0.user)
         }
+        let isRequestedDirectly = pull.requestedReviewers?.contains { isMe($0) } ?? false
+        let requestedTeams = pull.requestedTeams ?? []
+        let requestedTeamOfMine = isRequestedDirectly
+            ? nil
+            : requestedTeams.first { myTeams?.contains($0.lowercased()) == true }
+        let isReviewRequested = isRequestedDirectly || requestedTeamOfMine != nil
+        let hasUnconfirmedTeamRequest = !isReviewRequested
+            && ((pull.unreadableReviewRequests ?? 0) > 0 || (myTeams == nil && !requestedTeams.isEmpty))
         return PullRequestItem(
             pullRequest: pull,
             repository: repository,
@@ -592,7 +626,9 @@ extension PullRequestItem {
             hasFixesAfterReview: hasFixesAfterReview,
             hasCommitsSinceMyReview: hasCommitsSinceMyReview,
             hasOtherCurrentHeadApproval: hasOtherCurrentHeadApproval,
-            isReviewRequested: pull.requestedReviewers?.contains { isMe($0) } ?? false
+            isReviewRequested: isReviewRequested,
+            requestedTeamOfMine: requestedTeamOfMine,
+            hasUnconfirmedTeamRequest: hasUnconfirmedTeamRequest
         )
     }
 }

@@ -373,6 +373,124 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertNil(items[1].pullRequest.ciError)
     }
 
+    // MARK: Reviews pedidas a equipos
+
+    private static func requests(_ reviewers: [Any]) -> [String: Any] {
+        ["reviewRequests": ["nodes": reviewers.map { ["requestedReviewer": $0] }]]
+    }
+    private static let webTeam: [String: Any] = ["__typename": "Team", "combinedSlug": "acme/web"]
+    private static let opsTeam: [String: Any] = ["__typename": "Team", "combinedSlug": "acme/ops"]
+
+    func testAReviewRequestedToMyTeamCountsAsRequestedToMe() async throws {
+        let client = StubGitHub.client { request in
+            if request.isOpenPage {
+                return StubGitHub.openPage([
+                    StubGitHub.pull(1, extra: Self.requests([Self.webTeam])),
+                    StubGitHub.pull(2, extra: Self.requests([Self.opsTeam])),
+                    // También en una PR que se completa por REST; y mandan mis peticiones directas.
+                    StubGitHub.pull(3, isComplete: false, extra: Self.requests([Self.webTeam])),
+                    StubGitHub.pull(4, extra: Self.requests([Self.webTeam, ["__typename": "User", "login": "yo"]]))
+                ], total: 4)
+            }
+            switch request.path {
+            case "/user": return StubGitHub.user
+            // Soy del equipo «frontend», que está dentro de «web».
+            case "/user/teams": return .json([
+                ["slug": "frontend", "organization": ["login": "Acme"], "parent": ["slug": "web"]]
+            ])
+            default: return .json([Any]())
+            }
+        }
+
+        let items = try await client.load(owner: "acme", repository: "project").items
+
+        XCTAssertEqual(items.map(\.isReviewRequested), [true, false, true, true])
+        XCTAssertEqual(items.map(\.requestedTeamOfMine), ["acme/web", nil, "acme/web", nil])
+        XCTAssertFalse(items.contains(where: \.hasUnconfirmedTeamRequest))
+        XCTAssertTrue(items[0].reason?.contains("han pedido review a tu equipo acme/web") == true)
+        XCTAssertGreaterThan(items[0].recommendationScore, items[1].recommendationScore)
+        XCTAssertEqual(items[3].awaitedText, "@yo, @acme/web")
+        XCTAssertEqual(restPaths.filter { $0 == "/user/teams" }.count, 1)
+    }
+
+    func testMyTeamsAreNotReadWhenNoTeamIsRequested() async throws {
+        let client = StubGitHub.client { request in
+            request.isOpenPage ? StubGitHub.openPage([StubGitHub.pull(1)], total: 1) : StubGitHub.user
+        }
+
+        _ = try await client.load(owner: "acme", repository: "project")
+
+        XCTAssertEqual(restPaths, ["/user"])
+    }
+
+    func testWithoutPermissionToReadMyTeamsTheRequestIsUnconfirmed() async throws {
+        let client = StubGitHub.client { request in
+            if request.isOpenPage {
+                return StubGitHub.openPage([StubGitHub.pull(1, extra: Self.requests([Self.webTeam]))], total: 1)
+            }
+            return request.path == "/user" ? StubGitHub.user : StubResponse(status: 403)
+        }
+
+        let item = try await client.load(owner: "acme", repository: "project").items[0]
+
+        XCTAssertFalse(item.isReviewRequested)
+        XCTAssertTrue(item.hasUnconfirmedTeamRequest)
+        XCTAssertTrue(item.isCandidate)
+        XCTAssertTrue(item.reason?.contains("sin confirmar si es tuyo") == true)
+    }
+
+    func testATeamHiddenByGitHubDoesNotBlameTheCI() async throws {
+        let hidden = StubGitHub.pull(1, extra: Self.requests([NSNull()]).merging(
+            ["commits": ["nodes": [["commit": ["statusCheckRollup": NSNull()]]]]]
+        ) { _, new in new })
+        let error: [String: Any] = [
+            "message": "Resource not accessible by personal access token", "type": "FORBIDDEN",
+            "path": ["repository", "pullRequests", "nodes", 0, "reviewRequests", "nodes", 0, "requestedReviewer"]
+        ]
+        let client = StubGitHub.client { request in
+            request.isOpenPage ? StubGitHub.openPage([hidden], total: 1, errors: [error]) : StubGitHub.user
+        }
+
+        let item = try await client.load(owner: "acme", repository: "project").items[0]
+
+        XCTAssertTrue(item.hasUnconfirmedTeamRequest)
+        XCTAssertEqual(item.awaitedText, "un equipo sin confirmar")
+        XCTAssertNil(item.pullRequest.ciError)
+        XCTAssertEqual(openPages.count, 1)
+    }
+
+    func testAQueryRejectedForItsTeamFieldsIsRepeatedWithoutThem() async throws {
+        let client = StubGitHub.client { request in
+            guard request.isOpenPage else { return StubGitHub.user }
+            if request.query.contains("combinedSlug") {
+                return .json(["errors": [["message": "Falta read:org", "type": "INSUFFICIENT_SCOPES"]]])
+            }
+            return request.variables["cursor"] == nil
+                ? StubGitHub.openPage(
+                    (1...10).map { StubGitHub.pull($0, extra: Self.requests([["__typename": "Team"]])) },
+                    total: 11, cursor: "c1"
+                )
+                : StubGitHub.openPage([StubGitHub.pull(11)], total: 11)
+        }
+
+        let items = try await client.load(owner: "acme", repository: "project").items
+
+        XCTAssertEqual(items.count, 11)
+        XCTAssertTrue(items[0].hasUnconfirmedTeamRequest)
+        XCTAssertFalse(items[10].hasUnconfirmedTeamRequest)
+        // La segunda página ya no vuelve a intentarlo.
+        XCTAssertEqual(openPages.map { $0.query.contains("combinedSlug") }, [true, false, false])
+    }
+
+    func testAQueryThatAlwaysFailsStillReportsItsError() async throws {
+        let error = try await loadError(StubGitHub.client { request in
+            request.isOpenPage ? .json(["errors": [["message": "Algo falló"]]]) : StubGitHub.user
+        })
+
+        XCTAssertTrue(error.localizedDescription.contains("«Algo falló»"))
+        XCTAssertEqual(openPages.count, 2)
+    }
+
     // MARK: PR completadas por REST
 
     /// PR 1 cortada, con dos páginas de reviews. `threads` responde a la consulta de hilos.

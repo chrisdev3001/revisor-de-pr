@@ -2,8 +2,26 @@ import Foundation
 
 /// Error de una respuesta GraphQL.
 struct GraphQLErrorMessage: Decodable {
+    /// Un campo o la posición en una lista.
+    enum PathComponent: Decodable, Equatable {
+        case field(String), index(Int)
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let index = try? container.decode(Int.self) {
+                self = .index(index)
+            } else {
+                self = .field(try container.decode(String.self))
+            }
+        }
+    }
+
     let message: String
     let type: String?
+    let path: [PathComponent]?
+
+    /// Falta permiso para ver a quién se pidió review: no afecta al resto de datos.
+    var isAboutReviewRequests: Bool { path?.contains(.field("reviewRequests")) ?? false }
 }
 
 struct GraphQLPageInfo: Decodable {
@@ -50,8 +68,25 @@ struct GraphQLActor: Decodable {
 /// Una PR abierta tal como la devuelve `GitHubClient.openPullRequestsQuery`.
 struct GraphQLPullRequest: Decodable {
     struct Name: Decodable { let name: String }
-    struct RequestedReviewer: Decodable { let login: String? }
-    struct ReviewRequest: Decodable { let requestedReviewer: RequestedReviewer? }
+    struct RequestedReviewer: Decodable {
+        let typename: String?
+        let login: String?
+        let combinedSlug: String?
+
+        enum CodingKeys: String, CodingKey {
+            case login, combinedSlug
+            case typename = "__typename"
+        }
+    }
+    struct ReviewRequest: Decodable {
+        let requestedReviewer: RequestedReviewer?
+
+        /// GitHub no dice a quién (null) o solo que es un equipo.
+        var isUnreadable: Bool {
+            guard let requestedReviewer else { return true }
+            return requestedReviewer.typename == "Team" && requestedReviewer.combinedSlug == nil
+        }
+    }
     struct CommitRef: Decodable { let oid: String }
     struct Review: Decodable {
         let author: GraphQLActor?
@@ -145,6 +180,8 @@ struct GraphQLPullRequest: Decodable {
             requestedReviewers: reviewRequests?.items.compactMap { request in
                 request.requestedReviewer?.login.map { GitHubUser(login: $0, type: "User") }
             },
+            requestedTeams: reviewRequests?.items.compactMap { $0.requestedReviewer?.combinedSlug },
+            unreadableReviewRequests: reviewRequests?.items.filter(\.isUnreadable).count,
             ciStatus: Self.ciStatus(rollupState: rollupState),
             mergedAt: mergedAt,
             mergedBy: mergedBy?.user,
