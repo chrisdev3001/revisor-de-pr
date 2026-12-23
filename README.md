@@ -6,7 +6,9 @@ PR se delega al navegador predeterminado.
 
 ## Qué muestra
 
-- **Comentadas**: PR abiertas con review o comentario tuyo.
+- **Comentadas**: PR abiertas con review o comentario tuyo. La columna **Acción**
+  muestra «Tiene tu approve» si tu approve sigue vigente y, si no, el botón
+  **Aprobar**, aunque queden hallazgos o conflictos pendientes.
 - **Para revisar**: PR candidatas. Excluye propias, draft, bots de dependencias,
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y

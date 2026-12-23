@@ -191,7 +191,6 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true,
                                             showsActionColumn: true
                                         )
                                     }
@@ -211,7 +210,6 @@ struct ReviewDeskView: View {
                                             item: item,
                                             showStatusColumns: true,
                                             showsUpdatedDate: showsUpdated,
-                                            showsApproveButton: item.findings?.isAllResolved == true,
                                             showsActionColumn: true
                                         )
                                     }
@@ -231,9 +229,7 @@ struct ReviewDeskView: View {
                                 item: item,
                                 showStatusColumns: showStatusColumns,
                                 showsUpdatedDate: showsUpdated,
-                                // En «Comentadas» solo con todos los minors corregidos.
                                 // Una PR propia no se puede aprobar.
-                                showsApproveButton: !isMine && (isCandidates || item.findings?.isAllResolved == true),
                                 showsActionColumn: !isMine,
                                 showsApprovers: isMine,
                                 highlightsVisited: isCandidates
@@ -882,7 +878,7 @@ private struct PullRequestTableHeader: View {
             }
             if showsActionColumn {
                 Text("Acción")
-                    .frame(width: 88, alignment: .center)
+                    .frame(width: PullRequestRow.actionWidth, alignment: .center)
             }
         }
         .font(.caption.weight(.medium))
@@ -902,8 +898,7 @@ private struct PullRequestRow: View {
     var showsUpdatedDate: Bool = false
     /// En «Mergeadas», la fecha de merge mientras se ordene por ella.
     var showsApprovalDate: Bool = false
-    var showsApproveButton: Bool = false
-    /// Reserva el hueco de la columna «Acción» aunque el botón esté oculto.
+    /// Columna «Acción»: «Aprobar», o el aviso de que ya tiene mi approve vigente.
     var showsActionColumn: Bool = false
     /// En «Mis PR»: cuántos approves tiene la PR y de quién, en vez del mío.
     var showsApprovers: Bool = false
@@ -912,6 +907,7 @@ private struct PullRequestRow: View {
     var highlightsVisited: Bool = false
 
     static let mergedByWidth: CGFloat = 130
+    static let actionWidth: CGFloat = 116
 
     private var isVisited: Bool {
         highlightsVisited && model.visitedPullRequests.contains(item.pullRequest.htmlUrl.absoluteString)
@@ -1120,24 +1116,30 @@ private struct PullRequestRow: View {
             }
 
             if showsActionColumn {
-                Button {
-                    model.markVisited(item.pullRequest.htmlUrl)
-                    NSWorkspace.shared.open(
-                        PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
-                    )
-                } label: {
-                    Label("Aprobar", systemImage: "checkmark.seal")
-                        .font(.caption.weight(.medium))
-                        .frame(width: 80)
+                Group {
+                    if item.hasMyActiveApproval {
+                        Label("Tiene tu approve", systemImage: "checkmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                            .lineLimit(1)
+                            .help("Tu approve sigue vigente en esta PR")
+                    } else {
+                        Button {
+                            model.markVisited(item.pullRequest.htmlUrl)
+                            NSWorkspace.shared.open(
+                                PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
+                            )
+                        } label: {
+                            Label("Aprobar", systemImage: "checkmark.seal")
+                                .font(.caption.weight(.medium))
+                                .frame(width: 80)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Abrir «Submit review» de esta PR en GitHub")
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(item.approveBlockedReason != nil || !showsApproveButton)
-                .frame(width: 88, alignment: .center)
-                .help(item.approveBlockedReason ?? "Abrir «Submit review» de esta PR en GitHub")
-                .opacity(showsApproveButton ? 1 : 0)
-                .allowsHitTesting(showsApproveButton)
-                .accessibilityHidden(!showsApproveButton)
+                .frame(width: Self.actionWidth, alignment: .center)
             }
         }
         .padding(.vertical, 4)
@@ -2409,6 +2411,9 @@ struct PullRequestItem: Identifiable {
     /// En «Mergeadas», la fecha de merge; en las abiertas, la de mi aprobación.
     var date: Date { pullRequest.mergedAt ?? approvalDate ?? pullRequest.createdAt }
     var hasLostMyApproval: Bool { myApprovalStatus == .lost }
+    /// Mi approve sigue vigente: no hace falta ofrecer «Aprobar». No depende de
+    /// hallazgos, comentarios ni conflictos.
+    var hasMyActiveApproval: Bool { myApprovalStatus == .approved }
     /// Lo que le falta a la PR para estar en orden: conflictos, minors sin corregir
     /// o comentarios míos sin aplicar. Vacío si no hay nada pendiente.
     var pendingWork: [String] {
@@ -2430,22 +2435,6 @@ struct PullRequestItem: Identifiable {
         case .lost: true
         case .none: false
         }
-    }
-    /// Por qué no tiene sentido aprobarla ahora, o nil si se puede aprobar.
-    /// Ya aprobada: no hace falta volver a aprobar (y si tiene trabajo pendiente,
-    /// tampoco). Con el approve perdido se puede volver a aprobar solo cuando
-    /// no queda nada pendiente.
-    var approveBlockedReason: String? {
-        let pending = pendingWork
-        if myApprovalStatus == .approved {
-            return pending.isEmpty
-                ? "Ya la aprobaste y está todo en orden"
-                : "Ya la aprobaste, pero esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
-        }
-        if !pending.isEmpty {
-            return "Esta PR tiene trabajo por hacer: " + pending.joined(separator: ", ")
-        }
-        return nil
     }
     /// Tooltip del icono de «Approve».
     var approvalHelpText: String? {

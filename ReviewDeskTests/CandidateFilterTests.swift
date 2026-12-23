@@ -454,13 +454,13 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertFalse(filter.matchesTitle(item(title: "Fix PROJ 1").pullRequest))
     }
 
-    func testAnApprovedPullRequestInOrderCannotBeApprovedAgainAndStaysGreen() {
+    func testAnApprovedPullRequestInOrderStaysGreen() {
         let approved = item(myApprovalStatus: .approved, findings: PullRequestFindings(total: 3, resolved: 3))
 
         XCTAssertTrue(approved.pendingWork.isEmpty)
         XCTAssertFalse(approved.approvalNeedsAttention)
         XCTAssertNil(approved.approvalHelpText)
-        XCTAssertEqual(approved.approveBlockedReason, "Ya la aprobaste y está todo en orden")
+        XCTAssertTrue(approved.hasMyActiveApproval)
     }
 
     func testAnApprovedPullRequestWithPendingWorkNeedsAttention() {
@@ -478,18 +478,19 @@ final class CandidateFilterTests: XCTestCase {
         ])
         XCTAssertTrue(approved.approvalNeedsAttention)
         XCTAssertTrue(approved.approvalHelpText?.hasPrefix("Esta PR tiene trabajo por hacer") == true)
-        XCTAssertNotNil(approved.approveBlockedReason)
+        XCTAssertTrue(approved.hasMyActiveApproval)
     }
 
-    func testALostApprovalCanBeRenewedOnlyWithoutPendingWork() {
+    func testALostApprovalCanBeRenewedEvenWithPendingWork() {
         let inOrder = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 2))
         XCTAssertTrue(inOrder.approvalNeedsAttention)
         XCTAssertEqual(inOrder.approvalHelpText, "Perdió tu aprobación")
-        XCTAssertNil(inOrder.approveBlockedReason)
+        XCTAssertFalse(inOrder.hasMyActiveApproval)
 
         let pending = item(myApprovalStatus: .lost, findings: PullRequestFindings(total: 2, resolved: 1))
         XCTAssertTrue(pending.approvalHelpText?.hasPrefix("Perdió tu aprobación y tiene trabajo por hacer") == true)
-        XCTAssertNotNil(pending.approveBlockedReason)
+        XCTAssertFalse(pending.hasMyActiveApproval)
+        XCTAssertFalse(item(hasMyComments: true).hasMyActiveApproval)
     }
 
     private func item(
