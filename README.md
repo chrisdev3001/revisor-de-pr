@@ -6,9 +6,10 @@ PR se delega al navegador predeterminado.
 
 ## Qué muestra
 
-- **Comentadas**: PR abiertas con review o comentario tuyo. La columna **Acción**
-  muestra «Tiene tu approve» si tu approve sigue vigente y, si no, el botón
-  **Aprobar**, aunque queden hallazgos o conflictos pendientes.
+- **Comentadas**: PR abiertas con review o comentario tuyo. Las columnas agrupan
+  lo relacionado: **Comentarios** (hallazgos y comentarios tuyos), **Estado** (CI
+  y conflictos) y **Approve**, que muestra «Tiene tu approve» si sigue vigente
+  (en naranja si queda trabajo pendiente) y, si no, el botón **Aprobar**.
 - **Para revisar**: PR candidatas. Excluye propias, draft, bots de dependencias,
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y
@@ -17,15 +18,15 @@ PR se delega al navegador predeterminado.
   merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece solo
   `develop` y las ramas `release/*`) y el autor (por defecto tú, o
   «Todos»); cambiar cualquiera de los dos vuelve a cargar la lista. La columna
-  **Mergeado por** indica quién la mergeó, y **Approve** si la aprobaste tú. No se
+  **Merge** indica quién la mergeó y si la aprobaste tú. No se
   cargan hasta abrir la pestaña: entonces se traen las 10 más recientes y, al
   llegar al final de la lista, otras 10 (scroll infinito). La fecha mostrada es
   la del merge. **Actualizar** vuelve a
   empezar por las 10 más recientes. Estas filas no muestran CI: se obtienen con la
   búsqueda GraphQL de GitHub, que trae en una consulta las reviews, comentarios e
   hilos de cada PR, pero no el CI. Las búsquedas cuentan para el límite de
-  GraphQL y GitHub puede aplicarles límites secundarios. Incluyen las columnas **Hallazgos**, **Comentada** y
-  **Approve** de Comentadas. Un hallazgo es un hilo de review abierto por
+  GraphQL y GitHub puede aplicarles límites secundarios. Incluyen la columna **Comentarios**
+  de Comentadas. Un hallazgo es un hilo de review abierto por
   alguien que no es el autor ni un bot (no solo tus hilos), y cuenta como
   corregido si está resuelto o tiene alguna respuesta.
   Se pueden filtrar por autor y milestone y ordenar (dentro de cada mes).

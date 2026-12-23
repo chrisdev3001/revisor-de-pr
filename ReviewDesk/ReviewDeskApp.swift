@@ -382,7 +382,7 @@ private struct ApprovedList: View {
                 sortOrders: CandidateSortOrder.approvedOptions
             )
             Divider()
-            PullRequestTableHeader(showsActionColumn: false, showsConflictsColumn: false, showsMergedBy: true)
+            PullRequestTableHeader(showsActionColumn: false, showsStateColumn: false, showsMergedBy: true)
             Divider()
             monthList
         }
@@ -396,7 +396,7 @@ private struct ApprovedList: View {
                         PullRequestRow(
                             item: item,
                             showStatusColumns: true,
-                            showsConflictsColumn: false,
+                            showsStateColumn: false,
                             showsUpdatedDate: model.approvedFilter.sortOrder.usesUpdatedDate,
                             showsApprovalDate: model.approvedFilter.sortOrder.usesApprovalDate,
                             showsMergedBy: true
@@ -851,33 +851,35 @@ enum PullRequestReviewURL {
 }
 
 private struct PullRequestTableHeader: View {
+    /// «Approve» con mi aprobación y el botón «Aprobar» juntos.
     var showsActionColumn = true
-    var showsConflictsColumn = true
+    /// «Estado»: CI y conflictos.
+    var showsStateColumn = true
     /// En «Mis PR» la columna lista quién ha aprobado, y es más ancha.
     var showsApprovers = false
-    /// En «Mergeadas»: quién mergeó la PR.
+    /// En «Mergeadas»: quién mergeó la PR y si la aprobé.
     var showsMergedBy = false
 
     var body: some View {
         HStack(spacing: 12) {
             Text("Pull Request")
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Hallazgos")
-                .frame(width: 176, alignment: .leading)
-            Text("Mis comentarios")
-                .frame(width: 210, alignment: .leading)
-            if showsConflictsColumn {
-                Text("Conflictos")
-                    .frame(width: 108, alignment: .leading)
+            Text("Comentarios")
+                .frame(width: PullRequestRow.commentsWidth, alignment: .leading)
+            if showsStateColumn {
+                Text("Estado")
+                    .frame(width: PullRequestRow.stateWidth, alignment: .leading)
             }
-            Text("Approve")
-                .frame(width: showsApprovers ? ApproversView.width : 60, alignment: .center)
+            if showsApprovers {
+                Text("Approve")
+                    .frame(width: ApproversView.width, alignment: .center)
+            }
             if showsMergedBy {
-                Text("Mergeado por")
+                Text("Merge")
                     .frame(width: PullRequestRow.mergedByWidth, alignment: .leading)
             }
             if showsActionColumn {
-                Text("Acción")
+                Text("Approve")
                     .frame(width: PullRequestRow.actionWidth, alignment: .center)
             }
         }
@@ -893,21 +895,23 @@ private struct PullRequestRow: View {
     @EnvironmentObject private var model: ReviewDeskModel
     let item: PullRequestItem
     var showStatusColumns: Bool = false
-    /// Solo se pinta junto con las columnas de estado; «Aprobadas» la oculta.
-    var showsConflictsColumn: Bool = true
+    /// «Estado» (CI y conflictos), junto con las demás columnas; «Mergeadas» la oculta.
+    var showsStateColumn: Bool = true
     var showsUpdatedDate: Bool = false
     /// En «Mergeadas», la fecha de merge mientras se ordene por ella.
     var showsApprovalDate: Bool = false
-    /// Columna «Acción»: «Aprobar», o el aviso de que ya tiene mi approve vigente.
+    /// Mi approve y la acción juntos: «Tiene tu approve», o el botón «Aprobar».
     var showsActionColumn: Bool = false
     /// En «Mis PR»: cuántos approves tiene la PR y de quién, en vez del mío.
     var showsApprovers: Bool = false
-    /// En «Mergeadas»: columna con quién mergeó la PR.
+    /// En «Mergeadas»: columna con quién mergeó la PR y si la aprobé.
     var showsMergedBy: Bool = false
     var highlightsVisited: Bool = false
 
-    static let mergedByWidth: CGFloat = 130
-    static let actionWidth: CGFloat = 116
+    static let mergedByWidth: CGFloat = 160
+    static let actionWidth: CGFloat = 124
+    static let commentsWidth: CGFloat = 250
+    static let stateWidth: CGFloat = 160
 
     private var isVisited: Bool {
         highlightsVisited && model.visitedPullRequests.contains(item.pullRequest.htmlUrl.absoluteString)
@@ -972,19 +976,21 @@ private struct PullRequestRow: View {
                         if let milestone = item.pullRequest.milestone?.title {
                             Label(milestone, systemImage: "flag")
                         }
-                        // Con la columna «Conflictos» visible, el aviso sobraría aquí.
-                        if item.hasConflicts && !(showStatusColumns && showsConflictsColumn) {
-                            Label("Conflictos", systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .help("Tiene conflictos con la rama base: no se puede aprobar hasta resolverlos")
-                        }
-                        if let status = item.pullRequest.ciStatus {
-                            Label(status.label, systemImage: status.symbol)
-                                .foregroundStyle(status.color)
-                        } else if item.pullRequest.ciError != nil {
-                            Label("CI no disponible", systemImage: "questionmark.circle")
-                                .foregroundStyle(.secondary)
-                                .help(item.pullRequest.ciError ?? "")
+                        // Con la columna «Estado» visible, estos avisos sobrarían aquí.
+                        if !(showStatusColumns && showsStateColumn) {
+                            if item.hasConflicts {
+                                Label("Conflictos", systemImage: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                    .help("Tiene conflictos con la rama base")
+                            }
+                            if let status = item.pullRequest.ciStatus {
+                                Label(status.label, systemImage: status.symbol)
+                                    .foregroundStyle(status.color)
+                            } else if item.pullRequest.ciError != nil {
+                                Label("CI no disponible", systemImage: "questionmark.circle")
+                                    .foregroundStyle(.secondary)
+                                    .help(item.pullRequest.ciError ?? "")
+                            }
                         }
                     }
                     .font(.caption)
@@ -1013,146 +1019,17 @@ private struct PullRequestRow: View {
             }
 
             if showStatusColumns {
-                HStack(spacing: 5) {
-                    if let findings = item.findings {
-                        Text(findings.summaryText)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(findings.isAllResolved ? .primary : .secondary)
-                            .lineLimit(1)
-                        if findings.isAllResolved {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                        }
-                    } else {
-                        Text("—")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .frame(width: 176, alignment: .leading)
-                .help(findingsHelpText)
-
-                HStack(spacing: 5) {
-                    if let mine = item.myComments {
-                        Text(mine.commentsSummaryText)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(mine.isAllResolved ? .primary : .secondary)
-                            .lineLimit(1)
-                        if mine.isAllResolved {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                        }
-                    } else if !item.hasMyComments {
-                        Text("—")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    if item.hasMyComments {
-                        Button {
-                            NSWorkspace.shared.open(item.latestMyCommentUrl ?? item.pullRequest.htmlUrl)
-                        } label: {
-                            Image(systemName: "bubble.left.fill")
-                                .foregroundStyle(.blue)
-                                .padding(4)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Abrir tu último comentario en GitHub")
-                    }
-                }
-                .frame(width: 210, alignment: .leading)
-                .help(myCommentsHelpText)
-
-                if showsConflictsColumn {
-                    let status = item.conflictStatus
-                    Label(status.label, systemImage: status.symbol)
-                        .font(.caption)
-                        .foregroundStyle(status.color)
-                        .lineLimit(1)
-                        .frame(width: 108, alignment: .leading)
-                        .help(status.help)
-                }
-
+                commentsColumn
+                if showsStateColumn { stateColumn }
                 if showsApprovers {
                     ApproversView(approvers: item.approvers, names: item.approverNames)
-                } else {
-                    Color.clear
-                        .frame(width: 60, height: 24)
-                        .overlay {
-                            switch item.myApprovalStatus {
-                            case .approved:
-                                // En «Comentadas» solo hay PR abiertas; las cerradas vienen de
-                                // «Aprobadas», que busca solo PR mergeadas.
-                                let isMerged = item.pullRequest.state != "open"
-                                if !isMerged, let help = item.approvalHelpText {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.orange)
-                                        .help(help)
-                                } else {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(isMerged ? .purple : .green)
-                                        .help(isMerged
-                                            ? "Aprobada por ti · Merged"
-                                            : "Aprobada por ti (pendiente de merge)")
-                                }
-                            case .lost:
-                                Image(systemName: "checkmark.circle.badge.xmark")
-                                    .foregroundStyle(.orange)
-                                    .help(item.approvalHelpText ?? "Perdió tu aprobación")
-                            case .none:
-                                EmptyView()
-                            }
-                        }
                 }
             }
 
-            if showsMergedBy {
-                Group {
-                    if let mergedBy = item.pullRequest.mergedBy?.login {
-                        Text("@\(mergedBy)")
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .help(item.pullRequest.mergedAt.map {
-                                "Mergeada por @\(mergedBy) el \($0.formatted(date: .abbreviated, time: .shortened))"
-                            } ?? "Mergeada por @\(mergedBy)")
-                    } else {
-                        Text("—")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .help("GitHub no indica quién la mergeó")
-                    }
-                }
-                .frame(width: Self.mergedByWidth, alignment: .leading)
-            }
+            if showsMergedBy { mergeColumn }
 
             if showsActionColumn {
-                Group {
-                    if item.hasMyActiveApproval {
-                        Label("Tiene tu approve", systemImage: "checkmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                            .lineLimit(1)
-                            .help("Tu approve sigue vigente en esta PR")
-                    } else {
-                        Button {
-                            model.markVisited(item.pullRequest.htmlUrl)
-                            NSWorkspace.shared.open(
-                                PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
-                            )
-                        } label: {
-                            Label("Aprobar", systemImage: "checkmark.seal")
-                                .font(.caption.weight(.medium))
-                                .frame(width: 80)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .help("Abrir «Submit review» de esta PR en GitHub")
-                    }
-                }
-                .frame(width: Self.actionWidth, alignment: .center)
+                approveColumn
             }
         }
         .padding(.vertical, 4)
@@ -1172,6 +1049,144 @@ private struct PullRequestRow: View {
                 .accessibilityLabel("Quitar la marca de visitada")
             }
         }
+    }
+
+    /// Hallazgos del equipo y comentarios míos, uno por línea.
+    private var commentsColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            commentsLine("Hallazgos", summary: item.findings?.summaryText,
+                         isAllResolved: item.findings?.isAllResolved == true)
+                .help(findingsHelpText)
+            HStack(spacing: 5) {
+                commentsLine("Míos", summary: item.myComments?.commentsSummaryText,
+                             isAllResolved: item.myComments?.isAllResolved == true)
+                    .help(myCommentsHelpText)
+                if item.hasMyComments {
+                    Button {
+                        NSWorkspace.shared.open(item.latestMyCommentUrl ?? item.pullRequest.htmlUrl)
+                    } label: {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.caption)
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Abrir tu último comentario en GitHub")
+                }
+            }
+        }
+        .frame(width: Self.commentsWidth, alignment: .leading)
+    }
+
+    private func commentsLine(_ title: String, summary: String?, isAllResolved: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .leading)
+            Text(summary ?? "—")
+                .monospacedDigit()
+                .foregroundStyle(summary == nil ? .tertiary : isAllResolved ? .primary : .secondary)
+            if isAllResolved {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+
+    /// CI y conflictos: lo que GitHub dice de la PR, una línea por señal.
+    private var stateColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let ci = item.pullRequest.ciStatus {
+                stateLine(ci.label, symbol: ci.symbol, color: ci.color)
+            } else {
+                stateLine("CI sin confirmar", symbol: "questionmark.circle", color: .secondary)
+                    .help(item.pullRequest.ciError ?? "GitHub no ha informado del CI de esta PR")
+            }
+            let conflicts = item.conflictStatus
+            stateLine(
+                conflicts == .unconfirmed ? "Conflictos sin confirmar" : conflicts.label,
+                symbol: conflicts.symbol,
+                color: conflicts.color
+            )
+            .help(conflicts.help)
+        }
+        .frame(width: Self.stateWidth, alignment: .leading)
+    }
+
+    private func stateLine(_ title: String, symbol: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .frame(width: 14)
+            Text(title)
+        }
+        .font(.caption)
+        .foregroundStyle(color)
+        .lineLimit(1)
+    }
+
+    /// Mi approve si sigue vigente; si no, el botón «Aprobar» (con aviso si lo perdió).
+    private var approveColumn: some View {
+        VStack(spacing: 4) {
+            if item.hasMyActiveApproval {
+                // En naranja si la aprobé pero queda trabajo pendiente.
+                stateLine(
+                    "Tiene tu approve",
+                    symbol: "checkmark.circle.fill",
+                    color: item.approvalNeedsAttention ? .orange : .green
+                )
+                .help(item.approvalHelpText ?? "Aprobada por ti (pendiente de merge)")
+            } else {
+                if item.hasLostMyApproval {
+                    stateLine("Approve perdido", symbol: "checkmark.circle.badge.xmark", color: .orange)
+                        .help(item.approvalHelpText ?? "Perdió tu aprobación")
+                }
+                Button {
+                    model.markVisited(item.pullRequest.htmlUrl)
+                    NSWorkspace.shared.open(
+                        PullRequestReviewURL.submitReviewURL(for: item.pullRequest.htmlUrl)
+                    )
+                } label: {
+                    Label("Aprobar", systemImage: "checkmark.seal")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 80)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Abrir «Submit review» de esta PR en GitHub")
+            }
+        }
+        .frame(width: Self.actionWidth, alignment: .center)
+    }
+
+    /// En «Mergeadas»: quién la mergeó y si la aprobé.
+    private var mergeColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let mergedBy = item.pullRequest.mergedBy?.login {
+                stateLine("@\(mergedBy)", symbol: "arrow.triangle.merge", color: .primary)
+                    .truncationMode(.tail)
+                    .help(item.pullRequest.mergedAt.map {
+                        "Mergeada por @\(mergedBy) el \($0.formatted(date: .abbreviated, time: .shortened))"
+                    } ?? "Mergeada por @\(mergedBy)")
+            } else {
+                stateLine("—", symbol: "arrow.triangle.merge", color: .secondary)
+                    .help("GitHub no indica quién la mergeó")
+            }
+            switch item.myApprovalStatus {
+            case .approved:
+                stateLine("Tiene tu approve", symbol: "checkmark.circle.fill", color: .purple)
+                    .help("Aprobada por ti · Merged")
+            case .lost:
+                stateLine("Approve perdido", symbol: "checkmark.circle.badge.xmark", color: .orange)
+                    .help("Perdió tu aprobación")
+            case .none:
+                stateLine("Sin tu approve", symbol: "circle.dashed", color: .secondary)
+                    .help("No la aprobaste")
+            }
+        }
+        .frame(width: Self.mergedByWidth, alignment: .leading)
     }
 }
 
