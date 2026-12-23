@@ -16,10 +16,15 @@ struct ReviewDeskView: View {
             .navigationTitle("Review Desk")
             // Para que el número no corte los títulos.
             .navigationSplitViewColumnWidth(min: 180, ideal: 190)
+            .safeAreaInset(edge: .top, spacing: 0) { RepositoryPicker() }
             .safeAreaInset(edge: .bottom) { UpdateStatus() }
         } detail: {
             VStack(spacing: 0) {
-                sectionContent
+                if model.hasFailedToLoad {
+                    LoadFailure()
+                } else {
+                    sectionContent
+                }
             }
             .safeAreaInset(edge: .top) {
                 if !model.isLoading, let error = model.errorMessage, !model.pullRequests.isEmpty {
@@ -36,6 +41,7 @@ struct ReviewDeskView: View {
                 }
             }
             .navigationTitle(selection.title)
+            .navigationSubtitle(model.repository?.fullName ?? "")
             .toolbar {
                 ToolbarItemGroup {
                     if selection == .mine {
@@ -191,6 +197,25 @@ struct ReviewDeskView: View {
             }
             // Ancla filtros y tabla arriba aunque no haya filas que llenen la altura.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
+/// El repositorio elegido no se pudo cargar: se puede reintentar o elegir otro.
+private struct LoadFailure: View {
+    @EnvironmentObject private var model: ReviewDeskModel
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No se pudo cargar \(model.repository?.fullName ?? "el repositorio")", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(model.errorMessage ?? "")
+                .textSelection(.enabled)
+        } actions: {
+            Button("Reintentar") { Task { await model.refresh() } }
+            if let details = model.errorDetails {
+                ErrorDetailsButton(details: details)
+            }
         }
     }
 }

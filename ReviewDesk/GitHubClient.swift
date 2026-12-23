@@ -40,6 +40,19 @@ struct GitHubClient: Sendable {
         try await get("/user")
     }
 
+    /// Repositorios a los que llega el token, primero los de actividad más reciente.
+    /// `onPage` recibe los que van llegando: una organización puede tener miles.
+    func repositories(onPage: @MainActor ([RepositoryName]) -> Void) async throws {
+        var nextPath: String? = "/user/repos?per_page=100&sort=pushed"
+        var names: [RepositoryName] = []
+        while let path = nextPath {
+            let (page, link): ([GitHubRepository], String?) = try await getPage(path)
+            names += page.map { RepositoryName(owner: $0.owner.login, name: $0.name) }
+            await onPage(names)
+            nextPath = link
+        }
+    }
+
     /// Mis equipos como «organización/equipo» en minúsculas, o nil si no se pueden
     /// leer (falta permiso): la carga sigue sin saber si una petición es a mi equipo.
     private func currentUserTeams() async -> Set<String>? {

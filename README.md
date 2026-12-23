@@ -1,6 +1,6 @@
 # Review Desk
 
-App nativa de macOS para consultar las PR de un repositorio de GitHub. Solo lee:
+App nativa de macOS para consultar las PR de tus repositorios de GitHub, uno cada vez. Solo lee:
 peticiones `GET` a la API REST y consultas GraphQL (nunca mutations); abrir una
 PR se delega al navegador predeterminado.
 
@@ -47,6 +47,10 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
 La barra lateral muestra cuántas PR hay en cada pestaña, sin contar los filtros
 activos. Mergeadas no lleva número porque se carga por partes.
 
+Arriba en la barra lateral se elige el repositorio, entre los que alcanza el token.
+Nunca se mezclan: al cambiar se borran los datos del anterior y se cargan los del
+nuevo. Al abrir la app se empieza siempre por el configurado en **Ajustes**.
+
 Cada pestaña recuerda sus filtros y su orden al cerrar la app. Al cambiar de
 repositorio vuelven a los valores por defecto.
 
@@ -80,7 +84,7 @@ disponibles (CI, mergeabilidad) se muestran como «sin confirmar».
 2. En la pantalla de conexión (o en **Ajustes**) configura:
    - **URL de la API**: `https://api.github.com`, o `https://<servidor>/api/v3`
      para GitHub Enterprise Server. Solo https.
-   - **Propietario / repositorio**: sin valores por defecto.
+   - **Propietario / repositorio**: el que se abre por defecto. Sin valores iniciales.
    - **Token**: PAT fine-grained o clásico. Se guarda solo en el Llavero.
 
 En **Ajustes** también se editan las reglas de «Para revisar» (listas separadas
@@ -110,7 +114,7 @@ Developer settings › Personal access tokens › Fine-grained tokens:
 - **Resource owner**: el propietario del repositorio configurado (tu usuario o la
   organización).
 - **Repository access**: *Only select repositories*, con el repositorio
-  configurado.
+  configurado y los demás que quieras ver con el selector.
 - **Repository permissions**, todos en **Read-only**:
 
   | Permiso | Para qué lo usa la app |

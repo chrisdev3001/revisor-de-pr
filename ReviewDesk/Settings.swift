@@ -58,6 +58,7 @@ struct ConnectionSettings: Equatable {
 
     /// Identifica lo cargado: cambiar servidor o repositorio reinicia los datos.
     var key: String { "\(baseURL.absoluteString)|\(owner)/\(repository)" }
+    var name: RepositoryName { RepositoryName(owner: owner, name: repository) }
 
     static func load(from defaults: UserDefaults = .standard) throws -> ConnectionSettings {
         let text = defaults.string(forKey: SettingsKey.apiBaseURL) ?? GitHubAPI.defaultBaseURL

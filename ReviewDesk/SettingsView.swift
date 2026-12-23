@@ -164,6 +164,9 @@ struct ConnectionForm: View {
                 TextField("Repositorio", text: $repository)
             }
             .textFieldStyle(.roundedBorder)
+            Text("Es el que se abre por defecto. Para ver otro, elígelo arriba en la barra lateral.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             SecureField(
                 model.canUseStoredToken ? "Nuevo token (vacío: usar el guardado)" : "Token personal de GitHub",
                 text: $token

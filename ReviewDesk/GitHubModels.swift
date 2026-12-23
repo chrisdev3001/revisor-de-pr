@@ -126,3 +126,9 @@ struct GitHubComment: Decodable {
 }
 
 struct GitHubBranch: Decodable { let name: String }
+
+/// Repositorio al que llega el token (`GET /user/repos`).
+struct GitHubRepository: Decodable {
+    let name: String
+    let owner: GitHubUser
+}

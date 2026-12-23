@@ -181,6 +181,154 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertEqual(SavedFilters.load(for: "r", from: defaults), expected)
     }
 
+    // MARK: Selector de repositorio
+
+    private static let other = RepositoryName(owner: "acme", name: "other")
+    private static let project = RepositoryName(owner: "acme", name: "project")
+
+    /// «project» tiene la PR 1 de ana; «other», la PR 1 de eva y la 2.
+    private static func twoRepositories(_ request: StubRequest) -> StubResponse {
+        let eva: [String: Any] = ["author": ["login": "eva", "__typename": "User"]]
+        let isOther = request.variables["name"] as? String == "other"
+        if request.isOpenPage {
+            return isOther
+                ? StubGitHub.openPage([StubGitHub.pull(1, extra: eva), StubGitHub.pull(2, extra: eva)], total: 2)
+                : StubGitHub.openPage([StubGitHub.pull(1)], total: 1)
+        }
+        if request.isSearch {
+            return .json(["data": ["search": ["issueCount": 1, "nodes": [
+                StubGitHub.pull(9, extra: ["state": "MERGED", "mergedAt": StubGitHub.date(9)])
+            ]] as [String: Any]]])
+        }
+        if request.path.hasSuffix("/project/branches") { return .json([["name": "release/1.0"]]) }
+        return request.path == "/user" ? StubGitHub.user : .json([Any]())
+    }
+
+    func testChangingTheRepositoryReplacesAllTheData() async {
+        let model = model(Self.twoRepositories)
+        await model.refresh()
+        await model.loadMoreMerged()
+        model.candidateFilter.author = "ana"
+        XCTAssertEqual(model.repository, Self.project)
+        XCTAssertEqual(model.mergedPulls.count, 1)
+        XCTAssertEqual(model.offeredBranches, ["release/1.0"])
+        // En ningún momento se ven juntas PR de los dos.
+        var mixed = false
+        let subscription = model.$pullRequests.sink { mixed = mixed || Set($0.map(\.repository)).count > 1 }
+
+        await model.selectRepository(Self.other)
+
+        XCTAssertEqual(model.repository, Self.other)
+        XCTAssertEqual(model.pullRequests.map(\.repository), ["acme/other", "acme/other"])
+        XCTAssertEqual(model.pullRequests.map(\.pullRequest.user.login), ["eva", "eva"])
+        XCTAssertEqual(model.candidateFilter, CandidateFilter())
+        XCTAssertTrue(model.mergedPulls.isEmpty)
+        XCTAssertTrue(model.offeredBranches.isEmpty)
+        XCTAssertFalse(mixed)
+        // La actividad guardada del otro repositorio no se aprovecha.
+        XCTAssertEqual(StubURLProtocol.requests.filter(\.isOpenPage).map(\.isSummary), [false, false])
+
+        // La automática y Mergeadas siguen al elegido.
+        await model.refreshInBackgroundIfDue(now: later)
+        await model.loadMoreMerged()
+        XCTAssertEqual(StubURLProtocol.requests.last(where: \.isOpenPage)?.variables["name"] as? String, "other")
+        let search = StubURLProtocol.requests.last(where: \.isSearch)?.variables["query"] as? String
+        XCTAssertEqual(search?.contains("repo:acme/other "), true)
+
+        await model.selectRepository(Self.project)
+        XCTAssertEqual(model.pullRequests.map(\.repository), ["acme/project"])
+        withExtendedLifetime(subscription) {}
+    }
+
+    func testChangingTheRepositoryDiscardsTheBackgroundRefresh() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+        let reached = expectation(description: "La automática ha pedido las PR")
+        server.onOpenPage = {
+            server.onOpenPage = {}
+            reached.fulfill()
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        let moment = later
+        let background = Task { await model.refreshInBackgroundIfDue(now: moment) }
+        await fulfillment(of: [reached], timeout: 5)
+        var shown: Set<String> = []
+        await model.selectRepository(Self.other)
+        let subscription = model.$pullRequests.sink { shown.formUnion($0.map(\.repository)) }
+        await background.value
+
+        XCTAssertEqual(shown, ["acme/other"])
+        withExtendedLifetime(subscription) {}
+    }
+
+    func testTheAppAlwaysStartsWithTheConfiguredRepository() async {
+        let first = model(Self.twoRepositories)
+        await first.refresh()
+        await first.selectRepository(Self.other)
+        XCTAssertEqual(first.configuredRepository, Self.project)
+
+        let second = model(Self.twoRepositories)
+        await second.refresh()
+        XCTAssertEqual(second.repository, Self.project)
+
+        // Conectar desde Ajustes también vuelve al que está escrito allí.
+        await second.selectRepository(Self.other)
+        _ = await second.retry()
+        XCTAssertEqual(second.repository, Self.project)
+        XCTAssertEqual(second.pullRequests.map(\.repository), ["acme/project"])
+    }
+
+    func testARepositoryThatFailsLetsMeChooseAnother() async {
+        let model = model { request in
+            request.variables["name"] as? String == "other" ? StubResponse(status: 500) : Self.onePull(request)
+        }
+        await model.refresh()
+
+        await model.selectRepository(Self.other)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertTrue(model.hasFailedToLoad)
+        XCTAssertTrue(model.pullRequests.isEmpty)
+
+        await model.selectRepository(Self.project)
+        XCTAssertFalse(model.hasFailedToLoad)
+        XCTAssertEqual(model.pullRequests.map(\.repository), ["acme/project"])
+    }
+
+    func testTheRepositoriesAreReadOnceAndFromEveryPage() async {
+        var fails = true
+        let model = model { request in
+            guard request.path == "/user/repos" else { return Self.onePull(request) }
+            if request.url.query?.contains("page=2") == true {
+                return fails ? StubResponse(status: 500) : .json([["name": "web", "owner": ["login": "eva"]]])
+            }
+            let next = "https://api.github.com/user/repos?per_page=100&page=2"
+            return .json([["name": "other", "owner": ["login": "acme"]]], headers: ["Link": "<\(next)>; rel=\"next\""])
+        }
+        await model.loadRepositories()
+        XCTAssertEqual(model.repositories.map(\.fullName), ["acme/other"])
+        XCTAssertNotNil(model.repositoriesError)
+
+        fails = false
+        await model.loadRepositories()
+        XCTAssertEqual(model.repositories.map(\.fullName), ["acme/other", "eva/web"])
+        XCTAssertNil(model.repositoriesError)
+
+        let count = StubURLProtocol.requests.count
+        await model.loadRepositories()
+        XCTAssertEqual(StubURLProtocol.requests.count, count)
+    }
+
+    func testTheSelectorOffersTheConfiguredRepositoryFirstAndWithoutRepeating() {
+        let others = [Self.other, RepositoryName(owner: "Acme", name: "Project"), RepositoryName(owner: "eva", name: "web")]
+        func options(_ search: String) -> [String] {
+            RepositoryName.options(first: [Self.project, nil], others: others, matching: search).map(\.fullName)
+        }
+        XCTAssertEqual(options(""), ["acme/project", "acme/other", "eva/web"])
+        XCTAssertEqual(options(" ACME/o "), ["acme/other"])
+        XCTAssertEqual(options("nada"), [])
+    }
+
     // MARK: Actualización automática
 
     /// Respuestas que cambian durante el test.

@@ -18,6 +18,7 @@ struct MenuBarMenu: View {
 
     var body: some View {
         if model.phase == .ready {
+            if let repository = model.repository { Text(repository.fullName) }
             ForEach(ReviewSection.allCases) { section in
                 Button(model.count(in: section).map { "\(section.title): \($0)" } ?? section.title) {
                     model.section = section

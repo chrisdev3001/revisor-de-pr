@@ -81,6 +81,19 @@ final class ReviewDeskModel: ObservableObject {
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
     @Published private var mergedGeneration = 0
     private var loadedRepository: String?
+    /// Repositorio que se está viendo. Las PR, los filtros y todo lo demás son solo suyos.
+    @Published private(set) var repository: RepositoryName?
+    /// El elegido en el selector, si no es el de Ajustes. No se guarda: al abrir la app
+    /// se empieza siempre por el de Ajustes. Deja de valer si cambia la conexión.
+    private var selection: (repository: RepositoryName, configuredKey: String)?
+    /// Se ha usado el selector: si un repositorio falla, se debe poder elegir otro.
+    private var hasSwitchedRepository = false
+    /// Repositorios que ofrece el selector; se piden al abrirlo.
+    @Published private(set) var repositories: [RepositoryName] = []
+    @Published private(set) var isLoadingRepositories = false
+    @Published private(set) var repositoriesError: String?
+    /// Servidor del que se han leído todos los `repositories`, o nil si falta alguno.
+    private var repositoriesServer: URL?
     /// Actividad de la última carga, para pedir solo la que cambie.
     private var activityCache = ActivityCache()
     /// Token leído una sola vez del Llavero por ejecución, para no repetir
@@ -127,6 +140,23 @@ final class ReviewDeskModel: ObservableObject {
         approvedFilter = filters.approved
         mergedBase = filters.mergedBase
         mergedAuthor = filters.mergedAuthor
+    }
+
+    /// Conexión de Ajustes, con el repositorio elegido en el selector si lo hay.
+    private func activeSettings() throws -> ConnectionSettings {
+        let configured = try ConnectionSettings.load(from: defaults)
+        guard let selection, selection.configuredKey == configured.key else { return configured }
+        return ConnectionSettings(
+            baseURL: configured.baseURL, owner: selection.repository.owner, repository: selection.repository.name
+        )
+    }
+
+    /// El de Ajustes, con el que se abre la app.
+    var configuredRepository: RepositoryName? { try? ConnectionSettings.load(from: defaults).name }
+
+    /// La carga del repositorio falló antes de traer nada: no es que no tenga PR.
+    var hasFailedToLoad: Bool {
+        !isLoading && pullRequests.isEmpty && lastUpdated == nil && errorMessage != nil
     }
 
     /// Los atajos del menú solo sirven con las PR a la vista y nada que las tape.
@@ -191,6 +221,7 @@ final class ReviewDeskModel: ObservableObject {
             phase = phase == .ready ? .ready : .setup
             return false
         }
+        useConfiguredRepository()
         await refresh()
         return phase == .ready && errorMessage == nil
     }
@@ -236,6 +267,8 @@ final class ReviewDeskModel: ObservableObject {
         tokenRejected = false
         keychainReadFailed = false
         clearLoadedData()
+        clearRepositories()
+        useConfiguredRepository()
         await refresh()
         return phase == .ready && errorMessage == nil
     }
@@ -249,6 +282,8 @@ final class ReviewDeskModel: ObservableObject {
             tokenRejected = false
             keychainReadFailed = false
             clearLoadedData()
+            clearRepositories()
+            useConfiguredRepository()
             errorMessage = nil
             notice = "Token eliminado de este Mac. No se ha revocado en GitHub."
             phase = .setup
@@ -384,7 +419,7 @@ final class ReviewDeskModel: ObservableObject {
     func loadMoreMerged() async {
         guard let token, !tokenRejected, let login,
               hasMoreMerged, !isLoadingMerged, !isLoading,
-              let settings = try? ConnectionSettings.load(from: defaults),
+              let settings = try? activeSettings(),
               loadedRepository == settings.key else { return }
         let generation = mergedGeneration
         let target = mergedLimit + MergedSearch.pageSize
@@ -443,6 +478,50 @@ final class ReviewDeskModel: ObservableObject {
         isLoadingMerged = false
     }
 
+    /// Cambia el repositorio que se ve: borra los datos del anterior y carga los suyos.
+    func selectRepository(_ chosen: RepositoryName) async {
+        guard phase == .ready, !isBusy, chosen != repository,
+              let configured = try? ConnectionSettings.load(from: defaults) else { return }
+        selection = chosen == configured.name ? nil : (chosen, configured.key)
+        hasSwitchedRepository = true
+        // Antes de esperar a nada: con el nombre nuevo no se deben ver las PR del anterior.
+        clearLoadedData()
+        repository = chosen
+        await refresh()
+    }
+
+    /// Conectar abre siempre el repositorio escrito en el formulario.
+    private func useConfiguredRepository() {
+        selection = nil
+        hasSwitchedRepository = false
+    }
+
+    /// Pide los repositorios del selector, una vez por servidor y token.
+    func loadRepositories() async {
+        guard !isLoadingRepositories, let token, !tokenRejected,
+              let server = try? activeSettings().baseURL, repositoriesServer != server else { return }
+        isLoadingRepositories = true
+        repositoriesError = nil
+        repositories = []
+        defer { isLoadingRepositories = false }
+        do {
+            try await GitHubClient(token: token, baseURL: server, session: session).repositories { names in
+                if token == self.token { repositories = names }
+            }
+            if token == self.token { repositoriesServer = server }
+        } catch {
+            if token == self.token, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                repositoriesError = error.localizedDescription
+            }
+        }
+    }
+
+    private func clearRepositories() {
+        repositories = []
+        repositoriesServer = nil
+        repositoriesError = nil
+    }
+
     /// Olvida todo lo que se ha leído de GitHub: con otro repositorio, token o usuario
     /// no se puede reutilizar nada.
     private func clearLoadedData() {
@@ -476,17 +555,18 @@ final class ReviewDeskModel: ObservableObject {
         }
         let settings: ConnectionSettings
         do {
-            settings = try ConnectionSettings.load(from: defaults)
+            settings = try activeSettings()
         } catch {
             errorMessage = error.localizedDescription
             phase = .setup
             return
         }
-        let configuredRepository = settings.key
-        if let loadedRepository, loadedRepository != configuredRepository {
+        let activeRepository = settings.key
+        repository = settings.name
+        if let loadedRepository, loadedRepository != activeRepository {
             clearLoadedData()
         }
-        if filtersRepository != configuredRepository { resetFilters(for: configuredRepository) }
+        if filtersRepository != activeRepository { resetFilters(for: activeRepository) }
         if pullRequests.isEmpty { phase = .loading }
         do {
             let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
@@ -495,7 +575,7 @@ final class ReviewDeskModel: ObservableObject {
                 repository: settings.repository,
                 cache: activityCache,
                 onPage: { [weak self] loaded, total in
-                    self?.show(partial: loaded, total: total, repository: configuredRepository)
+                    self?.show(partial: loaded, total: total, repository: activeRepository)
                 }
             )
             // «Mergeadas» no se pide aquí: se carga al abrir su pestaña.
@@ -506,7 +586,7 @@ final class ReviewDeskModel: ObservableObject {
             pullRequests = result.items.map { $0.with(rules: rules) }
             news.markSeen(pullRequests)
             reconcileCandidateFilter()
-            loadedRepository = configuredRepository
+            loadedRepository = activeRepository
             lastUpdated = .now
             backgroundError = nil
             autoRefresh.record(nil, at: .now)
@@ -516,7 +596,7 @@ final class ReviewDeskModel: ObservableObject {
             if (error as? GitHubError)?.isUnauthorized == true { tokenRejected = true }
             errorMessage = error.localizedDescription
             errorDetails = ErrorReport.details(for: error)
-            phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty)
+            phase = AppPhase.afterFailure(error, hasLoadedData: !pullRequests.isEmpty || hasSwitchedRepository)
         }
     }
 
@@ -527,7 +607,7 @@ final class ReviewDeskModel: ObservableObject {
         guard autoRefresh.isDue(everyMinutes: AutoRefresh.minutes(from: defaults), at: now),
               phase == .ready, !isBusy, !isShowingSettings, backgroundTask == nil,
               let token, !tokenRejected,
-              let settings = try? ConnectionSettings.load(from: defaults),
+              let settings = try? activeSettings(),
               loadedRepository == settings.key else { return }
         isRefreshingInBackground = true
         let task = Task { await refreshInBackground(token: token, settings: settings, startedAt: now) }
