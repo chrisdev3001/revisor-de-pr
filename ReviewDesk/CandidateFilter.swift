@@ -22,6 +22,8 @@ enum MilestoneFilter: Hashable {
 }
 
 enum CandidateSortOrder: String, CaseIterable, Identifiable {
+    /// De mayor a menor `recommendationScore`; en empate, primero la más antigua.
+    case recommended
     case createdOldestFirst
     case createdNewestFirst
     case updatedNewestFirst
@@ -33,11 +35,14 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     static let openOptions: [CandidateSortOrder] = [
         .createdOldestFirst, .createdNewestFirst, .updatedNewestFirst, .updatedOldestFirst
     ]
+    /// Solo «Para revisar» ordena por recomendación.
+    static let candidateOptions: [CandidateSortOrder] = [.recommended] + openOptions
     static let approvedOptions: [CandidateSortOrder] = [.approvedNewestFirst, .approvedOldestFirst] + openOptions
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .recommended: "Recomendadas"
         case .createdOldestFirst: "Creación: más antiguas"
         case .createdNewestFirst: "Creación: más recientes"
         case .updatedNewestFirst: "Actualización: más recientes"
@@ -49,7 +54,7 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
 
     var isAscending: Bool {
         switch self {
-        case .createdOldestFirst, .updatedOldestFirst, .approvedOldestFirst: true
+        case .recommended, .createdOldestFirst, .updatedOldestFirst, .approvedOldestFirst: true
         case .createdNewestFirst, .updatedNewestFirst, .approvedNewestFirst: false
         }
     }
@@ -57,7 +62,8 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
     var usesUpdatedDate: Bool {
         switch self {
         case .updatedNewestFirst, .updatedOldestFirst: true
-        case .createdOldestFirst, .createdNewestFirst, .approvedNewestFirst, .approvedOldestFirst: false
+        case .recommended, .createdOldestFirst, .createdNewestFirst,
+             .approvedNewestFirst, .approvedOldestFirst: false
         }
     }
 
@@ -67,7 +73,7 @@ enum CandidateSortOrder: String, CaseIterable, Identifiable {
 
     func date(for item: PullRequestItem) -> Date {
         switch self {
-        case .createdOldestFirst, .createdNewestFirst:
+        case .recommended, .createdOldestFirst, .createdNewestFirst:
             item.pullRequest.createdAt
         case .updatedNewestFirst, .updatedOldestFirst:
             item.pullRequest.updatedAt ?? item.pullRequest.createdAt
@@ -188,6 +194,9 @@ struct CandidateFilter: Equatable {
         items.sorted { lhs, rhs in
             if prioritizeLostApproval && lhs.hasLostMyApproval != rhs.hasLostMyApproval {
                 return lhs.hasLostMyApproval
+            }
+            if sortOrder == .recommended && lhs.recommendationScore != rhs.recommendationScore {
+                return lhs.recommendationScore > rhs.recommendationScore
             }
             let lhsDate = sortOrder.date(for: lhs)
             let rhsDate = sortOrder.date(for: rhs)

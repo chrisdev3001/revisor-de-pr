@@ -17,7 +17,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 
 ### Fase 2: saber qué toca hacer
 
-- [ ] **4. Orden «Recomendadas» en «Para revisar».** `recommendationScore` solo desempata PR con la misma fecha, así que casi nunca influye. Ofrecerlo como un orden más; en empate, primero la más antigua.
+- [x] **4. Orden «Recomendadas» en «Para revisar».** `recommendationScore` solo desempata PR con la misma fecha, así que casi nunca influye. Ofrecerlo como un orden más; en empate, primero la más antigua.
   - Hecho cuando: se puede elegir en el menú y hay tests del orden.
 - [ ] **5. «Te toca» en «Comentadas».** Marcar las PR con commits nuevos desde mi última review («Commits nuevos desde tu review») y poder ponerlas arriba. Comparar el `commitId` de mi última review con el head actual.
   - Hecho cuando: hay tests con review sobre el head actual, sobre uno anterior y sin review (solo comentarios: no se marca, porque no se sabe).

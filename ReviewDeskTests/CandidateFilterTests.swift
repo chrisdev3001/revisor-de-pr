@@ -270,6 +270,37 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
     }
 
+    func testTheRecommendedOrderPutsTheBestScoreFirstAndBreaksTiesByAge() {
+        let d1 = Date(timeIntervalSince1970: 1_000)
+        let d2 = Date(timeIntervalSince1970: 2_000)
+        let d3 = Date(timeIntervalSince1970: 3_000)
+        // Con reviews humanas puntúa menos, aunque sea la más antigua.
+        let reviewed = item(number: 1, createdAt: d1, humanReviewCount: 2)
+        let newer = item(number: 2, createdAt: d3)
+        let older = item(number: 3, createdAt: d2)
+        let all = [reviewed, newer, older]
+        XCTAssertLessThan(reviewed.recommendationScore, newer.recommendationScore)
+        XCTAssertEqual(newer.recommendationScore, older.recommendationScore)
+
+        var filter = CandidateFilter()
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [1, 3, 2])
+
+        filter.sortOrder = .recommended
+        XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
+        XCTAssertTrue(filter.hasActiveFilters())
+        XCTAssertFalse(filter.sortOrder.usesUpdatedDate)
+
+        // Misma puntuación y misma fecha: por número, para que el orden sea estable.
+        let twins = [item(number: 9, createdAt: d1), item(number: 8, createdAt: d1)]
+        XCTAssertEqual(filter.apply(to: twins).map(\.id), [8, 9])
+    }
+
+    func testOnlyCandidatesOfferTheRecommendedOrder() {
+        XCTAssertTrue(CandidateSortOrder.candidateOptions.contains(.recommended))
+        XCTAssertFalse(CandidateSortOrder.openOptions.contains(.recommended))
+        XCTAssertFalse(CandidateSortOrder.approvedOptions.contains(.recommended))
+    }
+
     func testApprovedFilterFiltersByAuthorAndSortsByApprovalDate() {
         let d1 = Date(timeIntervalSince1970: 1_000)
         let d2 = Date(timeIntervalSince1970: 2_000)

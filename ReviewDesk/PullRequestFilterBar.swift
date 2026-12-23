@@ -203,7 +203,7 @@ struct PullRequestFilterBar: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                .help("Ordenar la lista por fecha de creación o actualización")
+                .help("Cambiar el orden de la lista")
             }
 
             HStack(spacing: 10) {

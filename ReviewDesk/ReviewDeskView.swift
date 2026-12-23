@@ -96,7 +96,8 @@ struct ReviewDeskView: View {
                     lostApprovalCount: selection == .commented
                         ? currentFilter.lostApprovalCount(in: model.pullRequests)
                         : nil,
-                    showsAuthorFilter: !isMine
+                    showsAuthorFilter: !isMine,
+                    sortOrders: isCandidates ? CandidateSortOrder.candidateOptions : CandidateSortOrder.openOptions
                 )
                 Divider()
                 if items.isEmpty {

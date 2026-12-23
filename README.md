@@ -14,8 +14,9 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   (en naranja si queda trabajo pendiente) y, si no, el botón **Aprobar**.
 - **Para revisar**: PR candidatas. Excluye propias, draft, bots de dependencias,
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
-  más antiguas y desempata por tamaño, review solicitada, reviews humanas, CI y
-  commits posteriores a reviews previas.
+  más antiguas; el orden **Recomendadas** pone arriba las que más conviene revisar,
+  según tamaño, review solicitada, reviews humanas, CI, antigüedad y commits
+  posteriores a reviews previas (en empate, primero la más antigua).
 - **Mergeadas**: todas las PR mergeadas en una rama, agrupadas por mes de
   merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece solo
   `develop` y las ramas `release/*`) y el autor (por defecto tú, o
