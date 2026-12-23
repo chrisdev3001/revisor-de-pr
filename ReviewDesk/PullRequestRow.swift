@@ -165,6 +165,7 @@ struct PullRequestRow: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
+                    if showsApprovers { reviewStatus }
                     if let reason = item.reason {
                         Text(reason)
                             .font(.caption)
@@ -219,6 +220,37 @@ struct PullRequestRow: View {
                 .accessibilityLabel("Quitar la marca de visitada")
             }
         }
+    }
+
+    /// En «Mis PR»: quién pidió cambios, a quién se espera y si está lista.
+    private var reviewStatus: some View {
+        HStack(spacing: 10) {
+            if item.isReadyToMerge {
+                Label("Lista para mergear", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .help("Tiene approve, el CI está verde y GitHub permite mergearla")
+            } else {
+                Label("Aún no está lista", systemImage: "circle.dashed")
+                    .foregroundStyle(.secondary)
+                    .help("Falta para mergearla:\n" + item.mergeBlockers.map { "• \($0)" }.joined(separator: "\n"))
+            }
+            if !item.changesRequestedBy.isEmpty {
+                Label("Cambios pedidos por \(mentions(item.changesRequestedBy))", systemImage: "arrow.uturn.backward.circle")
+                    .foregroundStyle(.orange)
+                    .help(mentions(item.changesRequestedBy))
+            }
+            if !item.awaitedReviewers.isEmpty {
+                Label("Esperando a \(mentions(item.awaitedReviewers))", systemImage: "hourglass")
+                    .foregroundStyle(.secondary)
+                    .help(mentions(item.awaitedReviewers))
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+
+    private func mentions(_ logins: [String]) -> String {
+        logins.map { "@\($0)" }.joined(separator: ", ")
     }
 
     /// Hallazgos del equipo y comentarios míos, uno por línea.

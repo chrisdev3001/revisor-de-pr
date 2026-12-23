@@ -50,6 +50,7 @@ The tests use `@testable import ReviewDesk` and run hosted inside the app (`TEST
 - **`PullRequestItem`**: holds the pure filtering and ranking logic, which is what the tests mainly cover:
   - `isCandidate` excludes: drafts, `mergeableState == "dirty"`, failed or errored CI, my own PRs, `ReviewRules.ignoredAuthors` (default dependabot and renovate), PRs I already reviewed on the current head, `CHANGES_REQUESTED` on the current head, PRs I approved in the last 30 days (`approvalDate`, computed in `load`), and blocking labels or titles (`isBlocked`, from `ReviewRules`). Each item carries its `rules`; `applyRules()` re-applies edited rules without reloading.
   - `recommendationScore` ranks the «Recomendadas» order of Para revisar (ties: oldest first). In the date orders it only breaks ties.
+  - `mergeBlockers` lists what keeps one of my PRs from being «Lista para mergear» (`isReadyToMerge` when empty). Only `mergeableState == "clean"` and a green CI count as fine.
   - `reason` builds the explanation line shown in the UI.
   - Missing signals (CI, mergeability) must show as "sin confirmar" (unconfirmed). They must never count as passing, and they must not exclude the PR.
 - **`GitHubError` / `GitHubErrorDetails`**: they map HTTP responses to messages. Rate limits are detected **only** from GitHub's headers (also for GraphQL errors, in `fromGraphQL`), and SSO is mentioned only when the `X-GitHub-SSO` header is present. `repositoryNotFound` lists the likely scopes without claiming the cause. `GitHubErrorTests` covers this behavior.

@@ -147,6 +147,8 @@ struct PullRequestItem: Identifiable {
     var myComments: PullRequestFindings? = nil
     /// Logins con un approve vigente; solo se calcula para las PR abiertas.
     var approvers: [String] = []
+    /// Logins cuya última decisión es pedir cambios; solo en las PR abiertas.
+    var changesRequestedBy: [String] = []
     /// Nombre de perfil de cada approver (por login), si GitHub lo dio.
     var approverNames: [String: String] = [:]
     let approvalDate: Date?
@@ -210,6 +212,32 @@ struct PullRequestItem: Identifiable {
         case .none: return nil
         }
     }
+    /// A quién se le ha pedido review y aún no ha respondido.
+    var awaitedReviewers: [String] { pullRequest.requestedReviewers?.map(\.login) ?? [] }
+    /// Lo que impide dar mi PR por lista para mergear. Una señal sin confirmar
+    /// también lo impide: nunca cuenta como correcta.
+    var mergeBlockers: [String] {
+        var blockers: [String] = []
+        if pullRequest.draft { blockers.append("está en draft") }
+        if !changesRequestedBy.isEmpty { blockers.append("tiene cambios pedidos") }
+        if approvers.isEmpty { blockers.append("no tiene ningún approve") }
+        switch pullRequest.ciStatus {
+        case .success: break
+        case .pending: blockers.append("el CI está pendiente")
+        case .failure, .error: blockers.append("el CI ha fallado")
+        case nil: blockers.append("el CI está sin confirmar")
+        }
+        switch pullRequest.mergeableState {
+        case "clean": break
+        case "dirty": blockers.append("tiene conflictos con la rama base")
+        case "behind": blockers.append("la rama no está al día con la rama base")
+        case "blocked": blockers.append("GitHub bloquea el merge (p. ej. faltan reviews o checks obligatorios)")
+        case "unstable": blockers.append("algún check no ha pasado")
+        default: blockers.append("GitHub no ha confirmado si se puede mergear")
+        }
+        return blockers
+    }
+    var isReadyToMerge: Bool { belongsInMine && mergeBlockers.isEmpty }
     /// GitHub marca la PR como «dirty» cuando tiene conflictos con la rama base.
     var hasConflicts: Bool { pullRequest.mergeableState == "dirty" }
     var conflictStatus: ConflictStatus { ConflictStatus(mergeableState: pullRequest.mergeableState) }
@@ -386,12 +414,21 @@ struct PullRequestItem: Identifiable {
     /// autor, ordenados por login. Igual que `myApprovalStatus`, un approve que
     /// GitHub mantiene en APPROVED tras nuevos commits sigue contando.
     static func currentApprovers(in reviews: [GitHubReview], excluding author: String) -> [String] {
+        reviewers(whoseDecisionIs: "APPROVED", in: reviews, excluding: author)
+    }
+
+    /// Logins cuya última decisión es `state`, sin el autor y ordenados.
+    static func reviewers(
+        whoseDecisionIs state: String,
+        in reviews: [GitHubReview],
+        excluding author: String
+    ) -> [String] {
         var seen = Set<String>()
         let logins = reviews.compactMap(\.user?.login).filter {
             $0.caseInsensitiveCompare(author) != .orderedSame && seen.insert($0.lowercased()).inserted
         }
         return logins
-            .filter { latestDecision(in: reviews, by: $0)?.state == "APPROVED" }
+            .filter { latestDecision(in: reviews, by: $0)?.state == state }
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
@@ -539,6 +576,9 @@ extension PullRequestItem {
             findings: findings,
             myComments: myComments,
             approvers: currentApprovers(in: pullReviews, excluding: pull.user.login),
+            changesRequestedBy: reviewers(
+                whoseDecisionIs: "CHANGES_REQUESTED", in: pullReviews, excluding: pull.user.login
+            ),
             approverNames: Dictionary(
                 pullReviews.compactMap { review in
                     review.user.flatMap { user in user.name.map { (user.login, $0) } }

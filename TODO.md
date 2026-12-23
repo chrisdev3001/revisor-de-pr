@@ -21,7 +21,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
   - Hecho cuando: se puede elegir en el menú y hay tests del orden.
 - [x] **5. «Te toca» en «Comentadas».** Marcar las PR con commits nuevos desde mi última review («Commits nuevos desde tu review») y poder ponerlas arriba. Comparar el `commitId` de mi última review con el head actual.
   - Hecho cuando: hay tests con review sobre el head actual, sobre uno anterior y sin review (solo comentarios: no se marca, porque no se sabe).
-- [ ] **6. Estado de review en «Mis PR».** Mostrar quién pidió cambios, a quién se espera y si está «Lista para mergear». Una señal sin confirmar (CI, conflictos) nunca cuenta como lista.
+- [x] **6. Estado de review en «Mis PR».** Mostrar quién pidió cambios, a quién se espera y si está «Lista para mergear». Una señal sin confirmar (CI, conflictos) nunca cuenta como lista.
   - Hecho cuando: hay tests de cada estado.
 - [ ] **7. Reviews pedidas a mis equipos.** La consulta solo pide `... on User` en `requestedReviewer`; las peticiones a equipos (p. ej. por CODEOWNERS) no cuentan como pedidas a mí. Si falta permiso para leer los equipos, la carga debe seguir funcionando.
   - Hecho cuando: hay tests con y sin permiso, y el README indica qué permiso necesita el token.

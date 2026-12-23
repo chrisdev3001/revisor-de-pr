@@ -421,6 +421,50 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(all.map(filter.commentedGroup), [.rest, .myTurn, .lostApproval, .myTurn])
     }
 
+    func testMyPullRequestIsReadyOnlyWithEverySignalConfirmed() {
+        let approval = review("ana", "APPROVED", at: 1, commit: "head")
+        func mine(
+            draft: Bool = false, ci: CIStatus? = .success, merge: String? = "clean", reviews: [GitHubReview]
+        ) -> PullRequestItem {
+            opened(author: "myuser", draft: draft, ciStatus: ci, mergeableState: merge, reviews: reviews)
+        }
+        XCTAssertTrue(mine(reviews: [approval]).isReadyToMerge)
+        XCTAssertEqual(mine(reviews: [approval]).mergeBlockers, [])
+
+        XCTAssertEqual(mine(reviews: []).mergeBlockers, ["no tiene ningún approve"])
+        XCTAssertEqual(mine(draft: true, reviews: [approval]).mergeBlockers, ["está en draft"])
+        for ci in [nil, .pending, .failure, .error] as [CIStatus?] {
+            XCTAssertEqual(mine(ci: ci, reviews: [approval]).mergeBlockers.count, 1, "\(String(describing: ci))")
+        }
+        XCTAssertEqual(mine(ci: nil, reviews: [approval]).mergeBlockers, ["el CI está sin confirmar"])
+        for merge in [nil, "unknown", "dirty", "behind", "blocked", "unstable", "draft"] {
+            XCTAssertEqual(mine(merge: merge, reviews: [approval]).mergeBlockers.count, 1, merge ?? "nil")
+        }
+        // Solo se dice de mis PR.
+        XCTAssertFalse(opened(reviews: [approval]).isReadyToMerge)
+    }
+
+    func testMyPullRequestShowsWhoRequestedChangesAndWhoIsAwaited() {
+        let pr = opened(author: "myuser", requested: ["eva"], reviews: [
+            review("ana", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("ana", "COMMENTED", at: 2, commit: "head"),          // comentar no retira la petición
+            review("bob", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("bob", "APPROVED", at: 2, commit: "head"),
+            review("carl", "CHANGES_REQUESTED", at: 1, commit: "old"),
+            review("carl", "DISMISSED", at: 2, commit: "old")
+        ])
+        XCTAssertEqual(pr.changesRequestedBy, ["ana"])
+        XCTAssertEqual(pr.approvers, ["bob"])
+        XCTAssertEqual(pr.awaitedReviewers, ["eva"])
+        XCTAssertFalse(pr.isReadyToMerge)
+        XCTAssertEqual(pr.mergeBlockers, ["tiene cambios pedidos"])
+
+        // Con un approve y todo en verde está lista aunque falte alguien por responder.
+        let waiting = opened(author: "myuser", requested: ["eva"], reviews: [review("ana", "APPROVED", at: 1, commit: "head")])
+        XCTAssertEqual(waiting.awaitedReviewers, ["eva"])
+        XCTAssertTrue(waiting.isReadyToMerge)
+    }
+
     func testMyPullRequestsAppearOnlyInTheMineTab() {
         let all = [
             item(number: 1, authorLogin: "myuser"),
@@ -593,6 +637,10 @@ final class CandidateFilterTests: XCTestCase {
         number: Int = 42,
         author: String = "contributor",
         head: String? = "head",
+        draft: Bool = false,
+        ciStatus: CIStatus? = .success,
+        mergeableState: String? = "clean",
+        requested: [String] = [],
         reviews: [GitHubReview] = [],
         issueComments: [GitHubComment] = []
     ) -> PullRequestItem {
@@ -601,8 +649,9 @@ final class CandidateFilterTests: XCTestCase {
             createdAt: Date(timeIntervalSince1970: Double(number)), updatedAt: nil,
             user: GitHubUser(login: author, type: "User"),
             htmlUrl: URL(string: "https://github.com/acme/project/pull/\(number)")!,
-            draft: false, additions: 20, deletions: 10, changedFiles: 2, mergeableState: "clean",
-            head: head.map(PullHead.init), labels: [], milestone: nil, requestedReviewers: [], ciStatus: .success
+            draft: draft, additions: 20, deletions: 10, changedFiles: 2, mergeableState: mergeableState,
+            head: head.map(PullHead.init), labels: [], milestone: nil,
+            requestedReviewers: requested.map { GitHubUser(login: $0, type: "User") }, ciStatus: ciStatus
         )
         return .open(
             pull: pull, repository: "acme/project", login: "myuser",

@@ -14,6 +14,10 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   (en naranja si queda trabajo pendiente) y, si no, el botón **Aprobar**.
   Las PR con «Commits nuevos desde tu review» se pueden poner arriba con **Te toca
   primero**; si solo dejaste comentarios, sin review, no se marcan.
+- **Mis PR**: mis PR abiertas, con quién las ha aprobado, quién pidió cambios y a
+  quién se espera. **Lista para mergear** exige al menos un approve, ningún cambio
+  pedido, el CI verde y que GitHub confirme que se puede mergear; el tooltip de
+  «Aún no está lista» dice qué falta.
 - **Para revisar**: PR candidatas. Excluye propias, draft, bots de dependencias,
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas; el orden **Recomendadas** pone arriba las que más conviene revisar,
