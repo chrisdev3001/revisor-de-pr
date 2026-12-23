@@ -56,6 +56,10 @@ mover la lista. El intervalo se elige en **Ajustes** (10 minutos por defecto, o
 si GitHub indica un límite de peticiones, espera a que se restablezca. Mergeadas
 solo se actualiza con **Actualizar**.
 
+Tras la primera carga, las reviews, los comentarios y los hilos solo se vuelven a
+pedir en las PR que han cambiado; el CI y los conflictos se piden siempre. Se
+guardan solo en memoria, mientras la app está abierta.
+
 El icono de la barra de menús dice cuántas PR hay en Para revisar, y su menú abre
 cada pestaña aunque la ventana esté cerrada. En **Ajustes** se puede ocultar, y
 también activar **Avisar de novedades** (desactivado por defecto; macOS pide

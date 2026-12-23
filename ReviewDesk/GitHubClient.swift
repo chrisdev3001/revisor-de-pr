@@ -3,7 +3,7 @@ import Foundation
 /// GitHub corta con un 502 o un 504 las consultas GraphQL que tardan demasiado:
 /// la misma página se reintenta pidiendo menos PR.
 enum GraphQLPageSize {
-    static let fallbacks = [5]
+    static let fallbacks = [10, 5]
 
     /// Devuelve el resultado y el tamaño con el que funcionó, para seguir con él.
     static func retryingOnTimeout<T>(
@@ -33,6 +33,8 @@ struct GitHubClient: Sendable {
     /// PR por consulta GraphQL. Mientras una página llegue llena se pide la
     /// siguiente; una página con menos (o vacía) indica que no hay más.
     static let pullRequestsPageSize = 10
+    /// PR por página de la consulta ligera, que no trae la actividad.
+    static let summaryPageSize = 30
 
     func currentUser() async throws -> GitHubUser {
         try await get("/user")
@@ -45,64 +47,145 @@ struct GitHubClient: Sendable {
         return Set(teams.flatMap(\.combinedSlugs).map { $0.lowercased() })
     }
 
+    /// Con `cache` de una carga anterior solo se pide la actividad de las PR que han
+    /// cambiado; lo demás (CI, conflictos, reviews pedidas…) se pide siempre. Devuelve
+    /// la caché para la carga siguiente, solo con las PR que siguen abiertas.
     func load(
         owner: String,
         repository: String,
+        cache: ActivityCache = ActivityCache(),
         onPage: @MainActor ([PullRequestItem], Int) -> Void = { _, _ in }
-    ) async throws -> (login: String, items: [PullRequestItem]) {
+    ) async throws -> (login: String, items: [PullRequestItem], cache: ActivityCache) {
         let login = try await currentUser().login
         let fullName = "\(owner)/\(repository)"
+        var newCache = ActivityCache(key: "\(baseURL.absoluteString)|\(fullName)|\(login)")
+        let usesCache = cache.key == newCache.key && !cache.isEmpty
         // Solo PR abiertas: las aprobadas (también cerradas) se cargan aparte, mes a mes.
         var items: [PullRequestItem] = []
         var cursor: String? = nil
-        var pageSize = Self.pullRequestsPageSize
+        var pageSize = usesCache ? Self.summaryPageSize : Self.pullRequestsPageSize
         var includesTeams = true
         // Se piden una sola vez, y solo si alguna PR espera a un equipo.
         var myTeams: Set<String>? = []
         var hasAskedForTeams = false
+
+        /// Sin permiso para leer equipos GitHub puede rechazar toda la consulta: se
+        /// repite sin ellos, y las siguientes ya no los piden.
+        func requestingTeams(_ request: (Bool) async throws -> OpenPage) async throws -> OpenPage {
+            do {
+                return try await request(includesTeams)
+            } catch let error as GitHubError where includesTeams && error.isGraphQLWithoutData {
+                includesTeams = false
+                return try await request(false)
+            }
+        }
+
         repeat {
-            let page: (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?)
+            let page: OpenPage
             (page, pageSize) = try await GraphQLPageSize.retryingOnTimeout(startingAt: pageSize) { size in
-                do {
-                    return try await fetchOpenPullRequests(
-                        owner: owner, repository: repository, cursor: cursor, pageSize: size, includesTeams: includesTeams
-                    )
-                } catch let error as GitHubError where includesTeams && error.isGraphQLWithoutData {
-                    // Sin permiso para leer equipos GitHub puede rechazar toda la consulta.
-                    includesTeams = false
-                    return try await fetchOpenPullRequests(
-                        owner: owner, repository: repository, cursor: cursor, pageSize: size, includesTeams: false
+                try await requestingTeams { includesTeams in
+                    try await fetchOpenPullRequests(
+                        owner: owner, repository: repository, cursor: cursor, pageSize: size,
+                        includesTeams: includesTeams, includesActivity: !usesCache
                     )
                 }
             }
-            if !hasAskedForTeams, page.connection.items.contains(where: { $0.pullRequest.requestedTeams?.isEmpty == false }) {
+            let nodes = page.connection.items
+            if !hasAskedForTeams, nodes.contains(where: { $0.pullRequest.requestedTeams?.isEmpty == false }) {
                 hasAskedForTeams = true
                 myTeams = await currentUserTeams()
             }
+
+            var loaded: [(pull: PullRequest, activity: PullRequestActivity)] = []
             var incomplete: [PullRequest] = []
-            for node in page.connection.items {
-                var pull = node.pullRequest
-                if pull.ciStatus == nil, let partialError = page.partialError {
-                    pull.ciError = partialError
-                }
-                if node.hasCompleteActivity {
-                    items.append(PullRequestItem.open(
-                        pull: pull, repository: fullName, login: login,
-                        reviews: node.reviewList, issueComments: node.issueComments,
-                        inlineComments: node.inlineComments, threads: node.threads, myTeams: myTeams
-                    ))
-                } else {
-                    incomplete.append(pull)
+            var canStore = !page.hasActivityErrors
+            /// Reparte las PR recibidas con su actividad.
+            func receive(_ page: OpenPage) {
+                for node in page.connection.items {
+                    if node.hasCompleteActivity {
+                        loaded.append((page.pullRequest(node), node.activity))
+                    } else {
+                        incomplete.append(page.pullRequest(node))
+                    }
                 }
             }
+
+            if usesCache {
+                var changed: [GraphQLPullRequest] = []
+                for node in nodes {
+                    if let activity = cache.activity(of: node.number, stamp: node.activityStamp) {
+                        loaded.append((page.pullRequest(node), activity))
+                    } else {
+                        changed.append(node)
+                    }
+                }
+                var size = Self.pullRequestsPageSize
+                var pending = changed[...]
+                while !pending.isEmpty {
+                    let details: OpenPage
+                    (details, size) = try await GraphQLPageSize.retryingOnTimeout(startingAt: size) { size in
+                        try await requestingTeams { includesTeams in
+                            try await fetchPullRequests(ids: pending.prefix(size).compactMap(\.id), includesTeams: includesTeams)
+                        }
+                    }
+                    let received = Set(details.connection.items.map(\.number))
+                    // Lo que GitHub no devuelva se completa por REST.
+                    incomplete += pending.prefix(size).filter { !received.contains($0.number) }.map(page.pullRequest)
+                    // Puede haberse cerrado entre una consulta y la otra.
+                    receive(details.onlyOpen)
+                    canStore = canStore && !details.hasActivityErrors
+                    pending = pending.dropFirst(size)
+                }
+            } else {
+                receive(page)
+            }
             // PR con más actividad de la que trae la consulta: se completan por REST.
-            items += try await forEachConcurrently(incomplete) { [myTeams] pull in
-                try await loadActivity(of: pull, owner: owner, repository: repository, login: login, myTeams: myTeams)
+            loaded += try await forEachConcurrently(incomplete) { pull in
+                (pull, try await restActivity(of: pull.number, owner: owner, repository: repository))
+            }
+
+            // El sello es de antes de pedir la actividad: si algo cambia entre medias,
+            // la próxima carga vuelve a pedirla.
+            let stamps = Dictionary(nodes.map { ($0.number, $0.activityStamp) }) { first, _ in first }
+            for (pull, activity) in loaded {
+                items.append(PullRequestItem.open(
+                    pull: pull, repository: fullName, login: login,
+                    reviews: activity.reviews, issueComments: activity.issueComments,
+                    inlineComments: activity.inlineComments, threads: activity.threads, myTeams: myTeams
+                ))
+                if canStore { newCache.store(activity, of: pull.number, stamp: stamps[pull.number] ?? nil) }
             }
             await onPage(items, max(page.connection.totalCount ?? 0, items.count))
             cursor = page.connection.nextCursor(pageSize: pageSize)
         } while cursor != nil
-        return (login, items.sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt })
+        return (login, items.sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt }, newCache)
+    }
+
+    /// PR abiertas de una consulta GraphQL, con lo que GitHub no dejó leer.
+    private struct OpenPage {
+        var connection: GraphQLConnection<GraphQLPullRequest>
+        var errors: [GraphQLErrorMessage]
+
+        /// Falta parte de la actividad: guardarla repetiría el hueco en cada carga.
+        var hasActivityErrors: Bool { errors.contains(where: \.isAboutActivity) }
+
+        var onlyOpen: OpenPage {
+            OpenPage(
+                connection: GraphQLConnection(
+                    totalCount: nil, pageInfo: nil, nodes: connection.items.filter { $0.state == "OPEN" }
+                ),
+                errors: errors
+            )
+        }
+
+        /// Datos parciales: GitHub deja en null lo que no pudo leer (p. ej. el CI sin permiso).
+        func pullRequest(_ node: GraphQLPullRequest) -> PullRequest {
+            var pull = node.pullRequest
+            if pull.ciStatus == nil, let error = errors.first(where: { !$0.isAboutReviewRequests }) {
+                pull.ciError = "GitHub no devolvió todos los datos: «\(error.message)»"
+            }
+            return pull
+        }
     }
 
     /// Lo que se pide de cada PR, abierta o aprobada: datos básicos, reviews,
@@ -114,10 +197,12 @@ struct GitHubClient: Sendable {
       labels(first: 100) { nodes { name } }
       milestone { title }
       reviews(first: 100) {
+        totalCount
         pageInfo { hasNextPage endCursor }
         nodes { author { login __typename ... on User { name } } state submittedAt body url commit { oid } }
       }
       comments(first: 100) {
+        totalCount
         pageInfo { hasNextPage endCursor }
         nodes { author { login __typename } url createdAt }
       }
@@ -138,10 +223,32 @@ struct GitHubClient: Sendable {
     }
     """
 
-    /// Consulta GraphQL de solo lectura: una página de PR abiertas con su
-    /// actividad, tamaño, conflictos, reviews solicitadas y el CI del último commit.
+    /// Lo que cambia sin que cambie `updatedAt` (CI, conflictos) o solo tienen las PR abiertas.
     /// `includesTeams` pide el nombre de los equipos, que requiere permiso de la organización.
-    static func openPullRequestsQuery(pageSize: Int, includesTeams: Bool) -> String { """
+    private static func openFields(includesTeams: Bool) -> String { """
+            additions deletions changedFiles
+            mergeable mergeStateStatus headRefOid
+            reviewRequests(first: 100) { nodes { requestedReviewer {
+              __typename ... on User { login } \(includesTeams ? "... on Team { combinedSlug }" : "")
+            } } }
+            commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    """ }
+
+    /// De la actividad, solo lo que hace falta para saber si ha cambiado (`ActivityStamp`).
+    private static let summaryFields = """
+            id number title state createdAt updatedAt url isDraft baseRefName
+            author { login __typename }
+            labels(first: 100) { nodes { name } }
+            milestone { title }
+            reviews { totalCount }
+            comments { totalCount }
+            reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { isResolved } }
+    """
+
+    /// Consulta GraphQL de solo lectura: una página de PR abiertas con su tamaño,
+    /// conflictos, reviews solicitadas y el CI del último commit. Con `includesActivity`
+    /// trae también las reviews, los comentarios y los hilos.
+    static func openPullRequestsQuery(pageSize: Int, includesTeams: Bool, includesActivity: Bool = true) -> String { """
     query($owner: String!, $name: String!, $cursor: String) {
       repository(owner: $owner, name: $name) {
         pullRequests(states: OPEN, first: \(pageSize), after: $cursor,
@@ -149,14 +256,21 @@ struct GitHubClient: Sendable {
           totalCount
           pageInfo { hasNextPage endCursor }
           nodes {
-            ...Activity
-            additions deletions changedFiles
-            mergeable mergeStateStatus headRefOid
-            reviewRequests(first: 100) { nodes { requestedReviewer {
-              __typename ... on User { login } \(includesTeams ? "... on Team { combinedSlug }" : "")
-            } } }
-            commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+            \(includesActivity ? "...Activity" : summaryFields)
+            \(openFields(includesTeams: includesTeams))
           }
+        }
+      }
+    }
+    """ + (includesActivity ? activityFragment : "") }
+
+    /// Consulta GraphQL de solo lectura: las PR abiertas que han cambiado, con su actividad.
+    static func changedPullRequestsQuery(includesTeams: Bool) -> String { """
+    query($ids: [ID!]!) {
+      nodes(ids: $ids) {
+        ... on PullRequest {
+          ...Activity
+          \(openFields(includesTeams: includesTeams))
         }
       }
     }
@@ -179,12 +293,15 @@ struct GitHubClient: Sendable {
         repository: String,
         cursor: String?,
         pageSize: Int,
-        includesTeams: Bool
-    ) async throws -> (connection: GraphQLConnection<GraphQLPullRequest>, partialError: String?) {
+        includesTeams: Bool,
+        includesActivity: Bool
+    ) async throws -> OpenPage {
         var variables: [String: Any] = ["owner": owner, "name": repository]
         if let cursor { variables["cursor"] = cursor }
         let payload = try JSONSerialization.data(withJSONObject: [
-            "query": Self.openPullRequestsQuery(pageSize: pageSize, includesTeams: includesTeams),
+            "query": Self.openPullRequestsQuery(
+                pageSize: pageSize, includesTeams: includesTeams, includesActivity: includesActivity
+            ),
             "variables": variables
         ])
         let (data, http) = try await postGraphQL(payload)
@@ -202,9 +319,23 @@ struct GitHubClient: Sendable {
             }
             throw GitHubError.fromGraphQL(http, message: errors.first?.message)
         }
-        // Datos parciales: GitHub deja en null lo que no pudo leer (p. ej. el CI sin permiso).
-        let partialError = response.errors?.first { !$0.isAboutReviewRequests }.map { "GitHub no devolvió todos los datos: «\($0.message)»" }
-        return (connection, partialError)
+        return OpenPage(connection: connection, errors: response.errors ?? [])
+    }
+
+    private func fetchPullRequests(ids: [String], includesTeams: Bool) async throws -> OpenPage {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "query": Self.changedPullRequestsQuery(includesTeams: includesTeams),
+            "variables": ["ids": ids]
+        ])
+        let (data, http) = try await postGraphQL(payload)
+        let response = try GraphQLNodesResponse.decode(data)
+        guard let nodes = response.data?.nodes else {
+            throw GitHubError.fromGraphQL(http, message: response.errors?.first?.message)
+        }
+        return OpenPage(
+            connection: GraphQLConnection(totalCount: nil, pageInfo: nil, nodes: nodes),
+            errors: response.errors ?? []
+        )
     }
 
     /// Ejecuta `work` para cada PR, con `maxConcurrentPulls` a la vez.
@@ -241,8 +372,7 @@ struct GitHubClient: Sendable {
         of number: Int,
         owner: String,
         repository: String
-    ) async throws -> (reviews: [GitHubReview], issueComments: [GitHubComment],
-                       inlineComments: [GitHubComment], threads: [ReviewThreadInfo]) {
+    ) async throws -> PullRequestActivity {
         async let reviewsTask: [GitHubReview] = getAllPages(
             "/repos/\(owner)/\(repository)/pulls/\(number)/reviews?per_page=100"
         )
@@ -253,25 +383,12 @@ struct GitHubClient: Sendable {
             "/repos/\(owner)/\(repository)/pulls/\(number)/comments?per_page=100"
         )
         let (reviews, conversation, codeComments) = try await (reviewsTask, issueCommentsTask, inlineCommentsTask)
-        let threads = try await reviewThreads(
+        let (threads, isApproximate) = try await reviewThreads(
             owner: owner, repository: repository, number: number, inlineComments: codeComments
         )
-        return (reviews, conversation, codeComments, threads)
-    }
-
-    /// Completa por REST una PR abierta que no cupo en la consulta GraphQL.
-    private func loadActivity(
-        of pull: PullRequest,
-        owner: String,
-        repository: String,
-        login: String,
-        myTeams: Set<String>?
-    ) async throws -> PullRequestItem {
-        let activity = try await restActivity(of: pull.number, owner: owner, repository: repository)
-        return PullRequestItem.open(
-            pull: pull, repository: "\(owner)/\(repository)", login: login,
-            reviews: activity.reviews, issueComments: activity.issueComments,
-            inlineComments: activity.inlineComments, threads: activity.threads, myTeams: myTeams
+        return PullRequestActivity(
+            reviews: reviews, issueComments: conversation, inlineComments: codeComments,
+            threads: threads, hasApproximateThreads: isApproximate
         )
     }
 
@@ -282,14 +399,14 @@ struct GitHubClient: Sendable {
         repository: String,
         number: Int,
         inlineComments: [GitHubComment]
-    ) async throws -> [ReviewThreadInfo] {
-        guard !inlineComments.isEmpty else { return [] }
+    ) async throws -> (threads: [ReviewThreadInfo], isApproximate: Bool) {
+        guard !inlineComments.isEmpty else { return ([], false) }
         do {
-            return try await fetchReviewThreads(owner: owner, repository: repository, number: number)
+            return (try await fetchReviewThreads(owner: owner, repository: repository, number: number), false)
         } catch let error as GitHubError where error.isRateLimit || error.isUnauthorized {
             throw error
         } catch {
-            return PullRequestFindings.threads(from: inlineComments)
+            return (PullRequestFindings.threads(from: inlineComments), true)
         }
     }
 

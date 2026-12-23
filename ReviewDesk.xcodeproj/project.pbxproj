@@ -33,6 +33,7 @@
 		A10000000000000000000181 /* ReviewDeskModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000180 /* ReviewDeskModelTests.swift */; };
 		A10000000000000000000191 /* SavedFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000190 /* SavedFilters.swift */; };
 		A100000000000000000001A1 /* AutoRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001A0 /* AutoRefresh.swift */; };
+		A100000000000000000002A1 /* ActivityCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000002A0 /* ActivityCache.swift */; };
 		A100000000000000000001B1 /* ScrollAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001B0 /* ScrollAnchor.swift */; };
 		A100000000000000000001C1 /* AutoRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001C0 /* AutoRefreshTests.swift */; };
 		A100000000000000000001D1 /* ReviewNews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000001D0 /* ReviewNews.swift */; };
@@ -80,6 +81,7 @@
 		A10000000000000000000180 /* ReviewDeskModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDeskModelTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000190 /* SavedFilters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFilters.swift; sourceTree = "<group>"; };
 		A100000000000000000001A0 /* AutoRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRefresh.swift; sourceTree = "<group>"; };
+		A100000000000000000002A0 /* ActivityCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityCache.swift; sourceTree = "<group>"; };
 		A100000000000000000001B0 /* ScrollAnchor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollAnchor.swift; sourceTree = "<group>"; };
 		A100000000000000000001C0 /* AutoRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRefreshTests.swift; sourceTree = "<group>"; };
 		A100000000000000000001D0 /* ReviewNews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewNews.swift; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 				A10000000000000000000170 /* SettingsView.swift */,
 				A10000000000000000000190 /* SavedFilters.swift */,
 				A100000000000000000001A0 /* AutoRefresh.swift */,
+				A100000000000000000002A0 /* ActivityCache.swift */,
 				A100000000000000000001B0 /* ScrollAnchor.swift */,
 				A100000000000000000001D0 /* ReviewNews.swift */,
 				A100000000000000000001E0 /* Notifier.swift */,
@@ -287,6 +290,7 @@
 				A10000000000000000000171 /* SettingsView.swift in Sources */,
 				A10000000000000000000191 /* SavedFilters.swift in Sources */,
 				A100000000000000000001A1 /* AutoRefresh.swift in Sources */,
+				A100000000000000000002A1 /* ActivityCache.swift in Sources */,
 				A100000000000000000001B1 /* ScrollAnchor.swift in Sources */,
 				A100000000000000000001D1 /* ReviewNews.swift in Sources */,
 				A100000000000000000001E1 /* Notifier.swift in Sources */,

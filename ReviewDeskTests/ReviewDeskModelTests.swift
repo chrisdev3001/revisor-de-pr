@@ -190,6 +190,7 @@ final class ReviewDeskModelTests: XCTestCase {
         var onOpenPage: () -> Void = {}
 
         func reply(_ request: StubRequest) -> StubResponse {
+            if request.isChanged { return StubGitHub.changed(request, from: pulls.map { StubGitHub.pull($0) }) }
             guard request.isOpenPage else {
                 return request.isSearch
                     ? .json(["data": ["search": ["issueCount": 0, "nodes": [Any]()] as [String: Any]]])
@@ -226,6 +227,20 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertFalse(model.isRefreshingInBackground)
         XCTAssertEqual(warnings, 1)
         withExtendedLifetime((subscription, blocking)) {}
+    }
+
+    func testEveryRefreshReusesTheActivityOfTheLastOne() async {
+        let server = Server()
+        let model = model(server.reply)
+        await model.refresh()
+        server.pulls = [1, 2]
+        await model.refreshInBackgroundIfDue(now: later)
+        server.pulls = [1, 2, 3]
+        await model.refresh()
+
+        XCTAssertEqual(model.pullRequests.map(\.id), [1, 2, 3])
+        XCTAssertEqual(StubURLProtocol.requests.filter(\.isOpenPage).map(\.isSummary), [false, true, true])
+        XCTAssertEqual(StubURLProtocol.requests.filter(\.isChanged).map(\.ids), [["id-2"], ["id-3"]])
     }
 
     func testTheBackgroundRefreshWaitsForItsMoment() async {

@@ -22,6 +22,11 @@ struct GraphQLErrorMessage: Decodable {
 
     /// Falta permiso para ver a quién se pidió review: no afecta al resto de datos.
     var isAboutReviewRequests: Bool { path?.contains(.field("reviewRequests")) ?? false }
+
+    /// Falta parte de las reviews, los comentarios o los hilos.
+    var isAboutActivity: Bool {
+        ["reviews", "comments", "reviewThreads"].contains { path?.contains(.field($0)) ?? false }
+    }
 }
 
 struct GraphQLPageInfo: Decodable {
@@ -112,6 +117,8 @@ struct GraphQLPullRequest: Decodable {
     struct Commit: Decodable { let statusCheckRollup: Rollup? }
     struct CommitNode: Decodable { let commit: Commit? }
 
+    /// Solo lo pide la consulta ligera, para pedir después las que han cambiado.
+    let id: String?
     let number: Int
     let title: String
     let state: String
@@ -235,6 +242,22 @@ struct GraphQLPullRequest: Decodable {
         }
     }
 
+    var activity: PullRequestActivity {
+        PullRequestActivity(
+            reviews: reviewList, issueComments: issueComments, inlineComments: inlineComments, threads: threads
+        )
+    }
+
+    /// Nil si falta algún dato o hay hilos que no cupieron: no se podría saber si ha cambiado.
+    var activityStamp: ActivityStamp? {
+        guard let updatedAt, let headRefOid, let reviewCount = reviews?.totalCount,
+              let commentCount = comments?.totalCount, let reviewThreads, !reviewThreads.hasMore else { return nil }
+        return ActivityStamp(
+            updatedAt: updatedAt, head: headRefOid, reviewCount: reviewCount, commentCount: commentCount,
+            resolvedThreads: reviewThreads.items.map(\.isResolved)
+        )
+    }
+
     /// Falso si alguna lista quedó cortada (o no llegó): esas PR se completan por REST.
     var hasCompleteActivity: Bool {
         guard let reviews, let comments, let reviewThreads,
@@ -258,6 +281,19 @@ struct GraphQLPullRequestsResponse: Decodable {
     let errors: [GraphQLErrorMessage]?
 
     static func decode(_ data: Data) throws -> GraphQLPullRequestsResponse {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Self.self, from: data)
+    }
+}
+
+/// Respuesta de `GitHubClient.changedPullRequestsQuery`: null en las que no se pueden leer.
+struct GraphQLNodesResponse: Decodable {
+    struct DataPayload: Decodable { let nodes: [GraphQLPullRequest?]? }
+    let data: DataPayload?
+    let errors: [GraphQLErrorMessage]?
+
+    static func decode(_ data: Data) throws -> GraphQLNodesResponse {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(Self.self, from: data)

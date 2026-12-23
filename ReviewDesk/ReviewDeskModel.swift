@@ -81,6 +81,8 @@ final class ReviewDeskModel: ObservableObject {
     /// Cambia al reiniciar las aprobadas, para descartar cargas en curso obsoletas.
     @Published private var mergedGeneration = 0
     private var loadedRepository: String?
+    /// Actividad de la última carga, para pedir solo la que cambie.
+    private var activityCache = ActivityCache()
     /// Token leído una sola vez del Llavero por ejecución, para no repetir
     /// diálogos de acceso. Nunca se registra ni se muestra.
     private var token: String?
@@ -233,10 +235,7 @@ final class ReviewDeskModel: ObservableObject {
         hasStoredToken = true
         tokenRejected = false
         keychainReadFailed = false
-        pullRequests = []
-        resetMerged()
-        loadedRepository = nil
-        lastUpdated = nil
+        clearLoadedData()
         await refresh()
         return phase == .ready && errorMessage == nil
     }
@@ -245,15 +244,11 @@ final class ReviewDeskModel: ObservableObject {
         do {
             try KeychainTokenStore.delete()
             backgroundTask?.cancel()
-            news = ReviewNews()
             token = nil
             hasStoredToken = false
             tokenRejected = false
             keychainReadFailed = false
-            pullRequests = []
-            resetMerged()
-            loadedRepository = nil
-            lastUpdated = nil
+            clearLoadedData()
             errorMessage = nil
             notice = "Token eliminado de este Mac. No se ha revocado en GitHub."
             phase = .setup
@@ -402,12 +397,14 @@ final class ReviewDeskModel: ObservableObject {
         }
         let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
         if offeredBranchesRepository != settings.key {
-            offeredBranchesRepository = settings.key
             // Solo sirve para el desplegable: si falla, se ofrecen las demás ramas.
-            offeredBranches = (try? await client.offeredBranches(
+            let branches = (try? await client.offeredBranches(
                 owner: settings.owner, repository: settings.repository
             )) ?? []
+            // Antes de guardarlas: pueden ser ya de otro repositorio.
             guard generation == mergedGeneration else { return }
+            offeredBranchesRepository = settings.key
+            offeredBranches = branches
         }
         do {
             while !mergedProgress.isExhausted,
@@ -446,6 +443,20 @@ final class ReviewDeskModel: ObservableObject {
         isLoadingMerged = false
     }
 
+    /// Olvida todo lo que se ha leído de GitHub: con otro repositorio, token o usuario
+    /// no se puede reutilizar nada.
+    private func clearLoadedData() {
+        pullRequests = []
+        news = ReviewNews()
+        activityCache = ActivityCache()
+        lastUpdated = nil
+        backgroundError = nil
+        offeredBranches = []
+        offeredBranchesRepository = nil
+        resetMerged()
+        loadedRepository = nil
+    }
+
     func refresh() async {
         guard let token, !tokenRejected else {
             phase = .setup
@@ -473,12 +484,7 @@ final class ReviewDeskModel: ObservableObject {
         }
         let configuredRepository = settings.key
         if let loadedRepository, loadedRepository != configuredRepository {
-            pullRequests = []
-            news = ReviewNews()
-            lastUpdated = nil
-            offeredBranches = []
-            offeredBranchesRepository = nil
-            resetMerged()
+            clearLoadedData()
         }
         if filtersRepository != configuredRepository { resetFilters(for: configuredRepository) }
         if pullRequests.isEmpty { phase = .loading }
@@ -487,6 +493,7 @@ final class ReviewDeskModel: ObservableObject {
             let result = try await client.load(
                 owner: settings.owner,
                 repository: settings.repository,
+                cache: activityCache,
                 onPage: { [weak self] loaded, total in
                     self?.show(partial: loaded, total: total, repository: configuredRepository)
                 }
@@ -494,6 +501,7 @@ final class ReviewDeskModel: ObservableObject {
             // «Mergeadas» no se pide aquí: se carga al abrir su pestaña.
             resetMerged()
             login = result.login
+            activityCache = result.cache
             let rules = ReviewRules.load(from: defaults)
             pullRequests = result.items.map { $0.with(rules: rules) }
             news.markSeen(pullRequests)
@@ -532,12 +540,15 @@ final class ReviewDeskModel: ObservableObject {
     private func refreshInBackground(token: String, settings: ConnectionSettings, startedAt now: Date) async {
         do {
             let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
-            let result = try await client.load(owner: settings.owner, repository: settings.repository)
+            let result = try await client.load(
+                owner: settings.owner, repository: settings.repository, cache: activityCache
+            )
             // Cancelada por una carga manual o por eliminar el token: sus datos ya no valen.
             guard !Task.isCancelled else { return }
             let rules = ReviewRules.load(from: defaults)
             backgroundWillChange.send()
             login = result.login
+            activityCache = result.cache
             pullRequests = result.items.map { $0.with(rules: rules) }
             lastUpdated = now
             backgroundError = nil

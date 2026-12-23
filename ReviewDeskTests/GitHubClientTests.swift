@@ -27,6 +27,11 @@ struct StubRequest {
     var variables: [String: Any] { graphQL?["variables"] as? [String: Any] ?? [:] }
     /// Una página de PR abiertas (y no los hilos de una PR ni una búsqueda).
     var isOpenPage: Bool { query.contains("pullRequests(states: OPEN") }
+    /// Una página de PR abiertas sin su actividad.
+    var isSummary: Bool { isOpenPage && !query.contains("...Activity") }
+    /// Las PR que han cambiado, por su identificador.
+    var isChanged: Bool { query.contains("nodes(ids: $ids)") }
+    var ids: [String] { variables["ids"] as? [String] ?? [] }
     var isThreads: Bool { query.contains("pullRequest(number: $number)") }
     var isSearch: Bool { query.contains("search(query: $query") }
     /// Cuántas PR pide la página.
@@ -105,7 +110,7 @@ enum StubGitHub {
     }
 
     static func connection(_ nodes: [Any] = [], hasNextPage: Bool = false) -> [String: Any] {
-        ["pageInfo": ["hasNextPage": hasNextPage, "endCursor": NSNull()], "nodes": nodes]
+        ["totalCount": nodes.count, "pageInfo": ["hasNextPage": hasNextPage, "endCursor": NSNull()], "nodes": nodes]
     }
 
     /// Cuanto mayor es el número, más reciente es la PR.
@@ -116,7 +121,7 @@ enum StubGitHub {
     /// `isComplete` falso simula una PR con más reviews de las que caben en la página.
     static func pull(_ number: Int, isComplete: Bool = true, extra: [String: Any] = [:]) -> [String: Any] {
         [
-            "number": number, "title": "PR \(number)", "state": "OPEN",
+            "id": "id-\(number)", "number": number, "title": "PR \(number)", "state": "OPEN",
             "createdAt": date(number), "updatedAt": date(number),
             "url": "https://github.com/acme/project/pull/\(number)",
             "isDraft": false, "additions": 1, "deletions": 1, "changedFiles": 1,
@@ -140,6 +145,13 @@ enum StubGitHub {
         var body: [String: Any] = ["data": ["repository": ["pullRequests": page]]]
         body["errors"] = errors
         return .json(body)
+    }
+
+    /// Responde a `isChanged` con las PR pedidas, y null en las que no están.
+    static func changed(_ request: StubRequest, from pulls: [[String: Any]]) -> StubResponse {
+        .json(["data": ["nodes": request.ids.map { id -> Any in
+            pulls.first { $0["id"] as? String == id } ?? NSNull()
+        }]])
     }
 
     static func threads(resolved: [Bool], cursor: String? = nil) -> StubResponse {
@@ -564,6 +576,144 @@ final class GitHubClientTests: XCTestCase {
         let error = try await loadError(incompleteClient { _ in StubResponse(status: 429) })
 
         XCTAssertTrue(error.isRateLimit)
+    }
+
+    // MARK: Caché incremental
+
+    private static func thread(isResolved: Bool) -> [String: Any] {
+        ["isResolved": isResolved, "comments": ["totalCount": 1, "nodes": [
+            ["author": ["login": "yo", "__typename": "User"], "url": "https://github.com/x", "createdAt": StubGitHub.date(1)]
+        ]]]
+    }
+
+    /// GitHub simulado cuyas PR cambian entre una carga y la siguiente.
+    private final class Repository: @unchecked Sendable {
+        var pulls: [[String: Any]] = []
+        /// Lo que devuelve la consulta de las que han cambiado, si no es `pulls`.
+        var changed: [[String: Any]]?
+        var override: (StubRequest) -> StubResponse? = { _ in nil }
+
+        func reply(_ request: StubRequest) -> StubResponse {
+            if let response = override(request) { return response }
+            if request.isOpenPage { return StubGitHub.openPage(pulls, total: pulls.count) }
+            if request.isChanged { return StubGitHub.changed(request, from: changed ?? pulls) }
+            return request.path == "/user" ? StubGitHub.user : .json([Any]())
+        }
+    }
+
+    private var changedIDs: [[String]] { StubURLProtocol.requests.filter(\.isChanged).map(\.ids) }
+
+    func testAReloadOnlyAsksForTheActivityThatChanged() async throws {
+        let review: [String: Any] = [
+            "author": ["login": "yo", "__typename": "User"], "state": "COMMENTED",
+            "submittedAt": StubGitHub.date(1), "body": "", "url": "https://github.com/x", "commit": ["oid": "head"]
+        ]
+        let reviewed: [String: Any] = ["reviews": StubGitHub.connection([review])]
+        let resolvable = { StubGitHub.pull(3, extra: ["reviewThreads": StubGitHub.connection([Self.thread(isResolved: $0)])]) }
+        let repository = Repository()
+        repository.pulls = [
+            StubGitHub.pull(1, extra: reviewed), StubGitHub.pull(2), resolvable(false), StubGitHub.pull(4), StubGitHub.pull(5)
+        ]
+        let client = StubGitHub.client(repository.reply)
+        let first = try await client.load(owner: "acme", repository: "project")
+        XCTAssertFalse(openPages[0].isSummary)
+
+        // La 1 solo cambia el CI; la 2 se actualiza; en la 3 se resuelve un hilo, que no
+        // cambia `updatedAt`; la 4 tiene otro commit; la 5 se cierra y la 6 es nueva.
+        repository.pulls = [
+            StubGitHub.pull(1, extra: ["commits": ["nodes": [["commit": ["statusCheckRollup": ["state": "FAILURE"]]]]]]
+                .merging(reviewed) { _, new in new }),
+            StubGitHub.pull(2, extra: ["updatedAt": StubGitHub.date(90)].merging(reviewed) { _, new in new }),
+            resolvable(true),
+            StubGitHub.pull(4, extra: ["headRefOid": "otro"]),
+            StubGitHub.pull(6)
+        ]
+        let second = try await client.load(owner: "acme", repository: "project", cache: first.cache)
+
+        XCTAssertEqual(openPages.map(\.isSummary), [false, true])
+        XCTAssertEqual(changedIDs, [["id-2", "id-3", "id-4", "id-6"]])
+        XCTAssertEqual(second.items.map(\.id), [1, 2, 3, 4, 6])
+        XCTAssertEqual(second.items[0].pullRequest.ciStatus, .failure)
+        XCTAssertTrue(second.items[0].hasCurrentHeadReviewByMe, "La review sale de la caché")
+        XCTAssertTrue(second.items[1].hasCurrentHeadReviewByMe)
+        XCTAssertEqual(first.items[2].myComments, PullRequestFindings(total: 1, resolved: 0))
+        XCTAssertEqual(second.items[2].myComments, PullRequestFindings(total: 1, resolved: 1))
+        XCTAssertEqual(second.items[3].pullRequest.head?.sha, "otro")
+
+        // Sin cambios no se pide ninguna.
+        _ = try await client.load(owner: "acme", repository: "project", cache: second.cache)
+        XCTAssertEqual(changedIDs.count, 1)
+    }
+
+    func testTheCacheOfAnotherRepositoryOrUserIsNotUsed() async throws {
+        let repository = Repository()
+        repository.pulls = [StubGitHub.pull(1)]
+        let client = StubGitHub.client(repository.reply)
+        let cache = try await client.load(owner: "acme", repository: "project").cache
+
+        _ = try await client.load(owner: "acme", repository: "other", cache: cache)
+        repository.override = { $0.path == "/user" ? .json(["login": "ana", "type": "User"]) : nil }
+        _ = try await client.load(owner: "acme", repository: "project", cache: cache)
+
+        XCTAssertEqual(openPages.map(\.isSummary), [false, false, false])
+    }
+
+    func testManyChangesAreRequestedInBatchesThatShrinkOnATimeout() async throws {
+        let repository = Repository()
+        repository.pulls = [StubGitHub.pull(1)]
+        let client = StubGitHub.client(repository.reply)
+        let cache = try await client.load(owner: "acme", repository: "project").cache
+
+        repository.pulls = (1...13).map { StubGitHub.pull($0) }
+        repository.override = { $0.isChanged && $0.ids.count > 5 ? StubResponse(status: 502) : nil }
+        let items = try await client.load(owner: "acme", repository: "project", cache: cache).items
+
+        XCTAssertEqual(items.map(\.id), Array(1...13))
+        XCTAssertEqual(changedIDs.map(\.count), [10, 5, 5, 2])
+    }
+
+    func testAChangedPullRequestThatClosesOrCannotBeReadMeanwhile() async throws {
+        let repository = Repository()
+        repository.pulls = [StubGitHub.pull(1)]
+        let client = StubGitHub.client(repository.reply)
+        let cache = try await client.load(owner: "acme", repository: "project").cache
+
+        repository.pulls = (1...3).map { StubGitHub.pull($0) }
+        repository.changed = [StubGitHub.pull(2, extra: ["state": "MERGED"])]
+        let items = try await client.load(owner: "acme", repository: "project", cache: cache).items
+
+        XCTAssertEqual(items.map(\.id), [1, 3])
+        XCTAssertTrue(restPaths.contains("/repos/acme/project/pulls/3/reviews"))
+        XCTAssertFalse(restPaths.contains("/repos/acme/project/pulls/2/reviews"))
+    }
+
+    func testIncompleteActivityIsAskedForAgain() async throws {
+        let repository = Repository()
+        repository.pulls = [StubGitHub.pull(1)]
+        let client = StubGitHub.client(repository.reply)
+
+        // GitHub no dejó leer parte de las reviews.
+        repository.override = { request in
+            request.isOpenPage ? StubGitHub.openPage(repository.pulls, total: 1, errors: [
+                ["message": "No", "path": ["repository", "pullRequests", "nodes", 0, "reviews", "nodes", 0]]
+            ]) : nil
+        }
+        let partial = try await client.load(owner: "acme", repository: "project").cache
+        XCTAssertTrue(partial.isEmpty)
+
+        // Los hilos se dedujeron de los comentarios.
+        repository.pulls = [StubGitHub.pull(1, isComplete: false)]
+        repository.override = { request in
+            if request.isThreads { return StubResponse(status: 500) }
+            return request.path.hasSuffix("/pulls/1/comments") ? .json([StubGitHub.inlineComment(5, by: "yo")]) : nil
+        }
+        let approximate = try await client.load(owner: "acme", repository: "project").cache
+        XCTAssertTrue(approximate.isEmpty)
+
+        // Completada por REST sin problemas sí se guarda.
+        repository.override = { _ in nil }
+        let complete = try await client.load(owner: "acme", repository: "project").cache
+        XCTAssertFalse(complete.isEmpty)
     }
 
     // MARK: Mergeadas
