@@ -30,6 +30,7 @@
 		A10000000000000000000151 /* ReviewRequestMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000150 /* ReviewRequestMessage.swift */; };
 		A10000000000000000000161 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000160 /* Settings.swift */; };
 		A10000000000000000000171 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000170 /* SettingsView.swift */; };
+		A10000000000000000000181 /* ReviewDeskModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000180 /* ReviewDeskModelTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -68,6 +69,7 @@
 		A10000000000000000000150 /* ReviewRequestMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewRequestMessage.swift; sourceTree = "<group>"; };
 		A10000000000000000000160 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		A10000000000000000000170 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000180 /* ReviewDeskModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDeskModelTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -121,6 +123,7 @@
 				A10000000000000000000040 /* ApprovalSearchTests.swift */,
 				A10000000000000000000050 /* GraphQLPullRequestTests.swift */,
 				A10000000000000000000070 /* GitHubClientTests.swift */,
+				A10000000000000000000180 /* ReviewDeskModelTests.swift */,
 			);
 			path = ReviewDeskTests;
 			sourceTree = "<group>";
@@ -270,6 +273,7 @@
 				A10000000000000000000041 /* ApprovalSearchTests.swift in Sources */,
 				A10000000000000000000051 /* GraphQLPullRequestTests.swift in Sources */,
 				A10000000000000000000071 /* GitHubClientTests.swift in Sources */,
+				A10000000000000000000181 /* ReviewDeskModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

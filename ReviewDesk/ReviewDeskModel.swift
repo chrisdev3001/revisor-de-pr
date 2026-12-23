@@ -14,6 +14,10 @@ enum AppPhase: Equatable {
 @MainActor
 final class ReviewDeskModel: ObservableObject {
     @Published private(set) var phase: AppPhase = .starting
+    /// Pestaña activa. Está aquí, y no en la vista, porque también la cambia el menú.
+    @Published var section = ReviewSection.candidates
+    @Published var isShowingSettings = false
+    @Published var isWindowOpen = false
     @Published private(set) var pullRequests: [PullRequestItem] = []
     @Published private(set) var isLoading = false
     @Published private(set) var isVerifying = false
@@ -30,9 +34,7 @@ final class ReviewDeskModel: ObservableObject {
     @Published var mineFilter = CandidateFilter(draftFilter: .all, sortOrder: .createdNewestFirst)
     @Published var approvedFilter = CandidateFilter.approvedDefault
     /// URL de las PR que ya he abierto desde la app, como los enlaces visitados.
-    @Published private(set) var visitedPullRequests = Set(
-        UserDefaults.standard.stringArray(forKey: SettingsKey.visitedPullRequests) ?? []
-    )
+    @Published private(set) var visitedPullRequests: Set<String>
     /// Rama base de «Mergeadas». Cambiarla vuelve a cargar la lista.
     @Published var mergedBase = MergedSearch.defaultBaseBranch {
         didSet { if mergedBase != oldValue { resetMerged() } }
@@ -66,6 +68,21 @@ final class ReviewDeskModel: ObservableObject {
     private var tokenRejected = false
     private var keychainReadFailed = false
 
+    private let defaults: UserDefaults
+    private let session: URLSession
+
+    /// Los tests pasan sus propios ajustes, una sesión simulada y un token de prueba.
+    init(defaults: UserDefaults = .standard, session: URLSession = .shared, token: String? = nil) {
+        self.defaults = defaults
+        self.session = session
+        self.token = token
+        visitedPullRequests = Set(defaults.stringArray(forKey: SettingsKey.visitedPullRequests) ?? [])
+    }
+
+    /// Los atajos del menú solo sirven con las PR a la vista y nada que las tape.
+    var allowsCommands: Bool {
+        isWindowOpen && phase == .ready && !isLoading && !isShowingSettings
+    }
     var isBusy: Bool { isLoading || isVerifying }
     var canUseStoredToken: Bool { (token != nil && !tokenRejected) || keychainReadFailed }
     /// Título del aviso de carga: la primera vez se cargan las PR; después,
@@ -129,7 +146,7 @@ final class ReviewDeskModel: ObservableObject {
         }
         let settings: ConnectionSettings
         do {
-            settings = try ConnectionSettings.load()
+            settings = try ConnectionSettings.load(from: defaults)
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -137,7 +154,7 @@ final class ReviewDeskModel: ObservableObject {
         isVerifying = true
         errorMessage = nil
         do {
-            _ = try await GitHubClient(token: candidate, baseURL: settings.baseURL).currentUser()
+            _ = try await GitHubClient(token: candidate, baseURL: settings.baseURL, session: session).currentUser()
         } catch {
             isVerifying = false
             errorMessage = error.localizedDescription
@@ -299,7 +316,7 @@ final class ReviewDeskModel: ObservableObject {
     func loadMoreMerged() async {
         guard let token, !tokenRejected, let login,
               hasMoreMerged, !isLoadingMerged, !isLoading,
-              let settings = try? ConnectionSettings.load(),
+              let settings = try? ConnectionSettings.load(from: defaults),
               loadedRepository == settings.key else { return }
         let generation = mergedGeneration
         let target = mergedLimit + MergedSearch.pageSize
@@ -310,7 +327,7 @@ final class ReviewDeskModel: ObservableObject {
         defer {
             if generation == mergedGeneration { isLoadingMerged = false }
         }
-        let client = GitHubClient(token: token, baseURL: settings.baseURL)
+        let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
         if offeredBranchesRepository != settings.key {
             offeredBranchesRepository = settings.key
             // Solo sirve para el desplegable: si falla, se ofrecen las demás ramas.
@@ -372,7 +389,7 @@ final class ReviewDeskModel: ObservableObject {
         }
         let settings: ConnectionSettings
         do {
-            settings = try ConnectionSettings.load()
+            settings = try ConnectionSettings.load(from: defaults)
         } catch {
             errorMessage = error.localizedDescription
             phase = .setup
@@ -394,7 +411,7 @@ final class ReviewDeskModel: ObservableObject {
         }
         if pullRequests.isEmpty { phase = .loading }
         do {
-            let client = GitHubClient(token: token, baseURL: settings.baseURL)
+            let client = GitHubClient(token: token, baseURL: settings.baseURL, session: session)
             let result = try await client.load(
                 owner: settings.owner,
                 repository: settings.repository,
@@ -405,7 +422,7 @@ final class ReviewDeskModel: ObservableObject {
             // «Mergeadas» no se pide aquí: se carga al abrir su pestaña.
             resetMerged()
             login = result.login
-            let rules = ReviewRules.load()
+            let rules = ReviewRules.load(from: defaults)
             pullRequests = result.items.map { $0.with(rules: rules) }
             reconcileCandidateFilter()
             loadedRepository = configuredRepository
@@ -424,7 +441,7 @@ final class ReviewDeskModel: ObservableObject {
     private func show(partial items: [PullRequestItem], total: Int, repository: String) {
         progress = (items.count, total)
         guard !items.isEmpty else { return }
-        let rules = ReviewRules.load()
+        let rules = ReviewRules.load(from: defaults)
         let received = Set(items.map(\.id))
         pullRequests = (pullRequests.filter { !received.contains($0.id) } + items.map { $0.with(rules: rules) })
             .sorted { $0.pullRequest.createdAt < $1.pullRequest.createdAt }
@@ -456,16 +473,16 @@ final class ReviewDeskModel: ObservableObject {
     /// Aplica las reglas de Ajustes a las PR ya cargadas, sin volver a pedirlas.
     func markVisited(_ url: URL) {
         guard visitedPullRequests.insert(url.absoluteString).inserted else { return }
-        UserDefaults.standard.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
+        defaults.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
     }
 
     func unmarkVisited(_ url: URL) {
         guard visitedPullRequests.remove(url.absoluteString) != nil else { return }
-        UserDefaults.standard.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
+        defaults.set(Array(visitedPullRequests), forKey: SettingsKey.visitedPullRequests)
     }
 
     func applyRules() {
-        let rules = ReviewRules.load()
+        let rules = ReviewRules.load(from: defaults)
         guard pullRequests.contains(where: { $0.rules != rules }) else { return }
         pullRequests = pullRequests.map { $0.with(rules: rules) }
         reconcileCandidateFilter()

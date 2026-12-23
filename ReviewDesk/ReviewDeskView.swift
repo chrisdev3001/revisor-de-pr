@@ -3,12 +3,11 @@ import SwiftUI
 
 struct ReviewDeskView: View {
     @EnvironmentObject private var model: ReviewDeskModel
-    @State private var selection = ReviewSection.candidates
-    @State private var showingSettings = false
+    private var selection: ReviewSection { model.section }
 
     var body: some View {
         NavigationSplitView {
-            List(ReviewSection.allCases, selection: $selection) { section in
+            List(ReviewSection.allCases, selection: $model.section) { section in
                 Label(section.title, systemImage: section.icon)
                     .tag(section)
             }
@@ -38,7 +37,7 @@ struct ReviewDeskView: View {
                         CopyReviewRequestButton(items: model.items(for: .mine))
                     }
                     Button {
-                        showingSettings = true
+                        model.isShowingSettings = true
                     } label: {
                         Label("Ajustes", systemImage: "gearshape")
                     }
@@ -61,7 +60,7 @@ struct ReviewDeskView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.isLoading)
-        .sheet(isPresented: $showingSettings) {
+        .sheet(isPresented: $model.isShowingSettings) {
             SettingsView()
                 .environmentObject(model)
         }
@@ -289,6 +288,15 @@ enum ReviewSection: String, CaseIterable, Identifiable {
         case .mine: "person"
         case .candidates: "tray"
         case .approved: "checkmark.seal"
+        }
+    }
+    /// ⌘1 a ⌘4, en el orden de la barra lateral.
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .mine: "1"
+        case .commented: "2"
+        case .candidates: "3"
+        case .approved: "4"
         }
     }
 }

@@ -28,7 +28,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 
 ### Fase 3: uso diario
 
-- [ ] **8. Atajos de teclado.** ⌘R actualiza, ⌘1 a ⌘4 cambian de pestaña y ⌘, abre Ajustes. Visibles en la barra de menús y desactivados mientras no apliquen.
+- [x] **8. Atajos de teclado.** ⌘R actualiza, ⌘1 a ⌘4 cambian de pestaña y ⌘, abre Ajustes. Visibles en la barra de menús y desactivados mientras no apliquen.
 - [ ] **9. Contadores en la barra lateral.** Número de PR en Comentadas, Mis PR y Para revisar. Mergeadas no lleva, porque se carga por partes.
 - [ ] **10. Recordar filtros y orden** al cerrar la app, por pestaña. Al cambiar de repositorio se reinician, como ahora.
   - Hecho cuando: hay tests de guardar, leer y de datos guardados no válidos.

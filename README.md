@@ -42,6 +42,9 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   Con un filtro activo, se cargan otras 10 cada vez que llegas al final (o con
   el botón, si la tanda no añadió ninguna que coincida).
 
+Atajos, también en la barra de menús: **⌘R** actualiza, **⌘1** a **⌘4** cambian de
+pestaña (en el orden de la barra lateral) y **⌘,** abre Ajustes.
+
 Los cambios posteriores a una review permiten recomendar una re-review; un
 `CHANGES_REQUESTED` sobre el head actual la deja fuera. Las señales que no están
 disponibles (CI, mergeabilidad) se muestran como «sin confirmar».

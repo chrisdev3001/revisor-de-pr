@@ -11,9 +11,54 @@ struct ReviewDeskApp: App {
                 .environmentObject(model)
                 .frame(minWidth: 960, minHeight: 540)
                 .background(MaximizedAtLaunch())
+                // Aquí y no en `RootView`: su `Group` los repetiría en cada cambio de fase.
+                .onAppear { model.isWindowOpen = true }
+                .onDisappear {
+                    model.isWindowOpen = false
+                    // Sin la vista ya no llega el `onChange` de abajo.
+                    updateMenuShortcuts()
+                }
+                .onChange(of: model.allowsCommands) { updateMenuShortcuts() }
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            ReviewDeskCommands(model: model)
+        }
+    }
+}
+
+/// SwiftUI no refresca los menús hasta que se abren, y un atajo recién activado no
+/// respondería. En el siguiente ciclo, cuando `Commands` ya tiene el estado nuevo.
+@MainActor
+private func updateMenuShortcuts() {
+    DispatchQueue.main.async {
+        for menu in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] {
+            menu.delegate?.menuNeedsUpdate?(menu)
+        }
+    }
+}
+
+/// Atajos en la barra de menús, desactivados mientras no apliquen: con la
+/// ventana cerrada, sin conexión, durante una carga o con Ajustes abierto.
+private struct ReviewDeskCommands: Commands {
+    @ObservedObject var model: ReviewDeskModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Ajustes…") { model.isShowingSettings = true }
+                .keyboardShortcut(",")
+                .disabled(!model.allowsCommands)
+        }
+        CommandMenu("Pull requests") {
+            Button("Actualizar") { Task { await model.refresh() } }
+                .keyboardShortcut("r")
+                .disabled(!model.allowsCommands)
+            Divider()
+            ForEach(ReviewSection.allCases) { section in
+                Button(section.title) { model.section = section }
+                    .keyboardShortcut(section.shortcut)
+                    .disabled(!model.allowsCommands)
+            }
         }
     }
 }
