@@ -3360,9 +3360,11 @@ enum GraphQLPageSize {
     }
 }
 
-private struct GitHubClient: Sendable {
+struct GitHubClient: Sendable {
     let token: String
     let baseURL: URL
+    /// Los tests la sustituyen por una con respuestas simuladas.
+    var session = URLSession.shared
     private static let maxConcurrentPulls = 6
     /// PR por consulta GraphQL. Mientras una página llegue llena se pide la
     /// siguiente; una página con menos (o vacía) indica que no hay más.
@@ -3754,7 +3756,7 @@ private struct GitHubClient: Sendable {
             forHTTPHeaderField: "Accept"
         )
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             throw GitHubError.from(http, body: data)
@@ -3769,7 +3771,7 @@ private struct GitHubClient: Sendable {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             throw GitHubError.from(http, body: data)
