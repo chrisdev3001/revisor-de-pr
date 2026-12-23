@@ -5,11 +5,11 @@ import XCTest
 @MainActor
 final class ReviewDeskModelTests: XCTestCase {
     private var defaults: UserDefaults!
-    private let suite = "ReviewDeskModelTests"
+    /// Distinto en cada test: dos ejecuciones a la vez no se pisan los ajustes.
+    private let suite = "ReviewDeskModelTests-\(UUID().uuidString)"
 
     override func setUp() async throws {
         defaults = UserDefaults(suiteName: suite)
-        defaults.removePersistentDomain(forName: suite)
         defaults.set("acme", forKey: SettingsKey.owner)
         defaults.set("project", forKey: SettingsKey.repository)
     }
@@ -112,6 +112,25 @@ final class ReviewDeskModelTests: XCTestCase {
         XCTAssertEqual(second.candidateFilter.titlePrefix, "[PROJ-")
         XCTAssertEqual(second.mineFilter.milestone, .none)
         XCTAssertEqual(second.mergedBase, "release/2.0")
+    }
+
+    func testEachFilterIsSavedAsSoonAsItChanges() throws {
+        let model = model(Self.onePull)
+        let key = try ConnectionSettings.load(from: defaults).key
+        func saved() -> SavedFilters { SavedFilters.load(for: key, from: defaults) }
+
+        model.mineFilter.titlePrefix = "a"
+        XCTAssertEqual(saved().mine.titlePrefix, "a")
+        model.commentedFilter.titlePrefix = "b"
+        XCTAssertEqual(saved().commented.titlePrefix, "b")
+        model.candidateFilter.titlePrefix = "c"
+        XCTAssertEqual(saved().candidates.titlePrefix, "c")
+        model.approvedFilter.titlePrefix = "d"
+        XCTAssertEqual(saved().approved.titlePrefix, "d")
+        model.mergedBase = "release/2.0"
+        XCTAssertEqual(saved().mergedBase, "release/2.0")
+        model.mergedAuthor = .all
+        XCTAssertEqual(saved().mergedAuthor, .all)
     }
 
     func testChangingTheRepositoryResetsTheFilters() async {
