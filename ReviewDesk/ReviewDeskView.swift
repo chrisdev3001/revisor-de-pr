@@ -102,6 +102,7 @@ struct ReviewDeskView: View {
                     myTurnCount: selection == .commented
                         ? currentFilter.myTurnCount(in: model.pullRequests)
                         : nil,
+                    hiddenSummary: isCandidates ? currentFilter.hiddenSummary(in: model.pullRequests) : nil,
                     showsAuthorFilter: !isMine,
                     sortOrders: isCandidates ? CandidateSortOrder.candidateOptions : CandidateSortOrder.openOptions
                 )

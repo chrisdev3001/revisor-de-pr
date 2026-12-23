@@ -270,6 +270,62 @@ final class CandidateFilterTests: XCTestCase {
         XCTAssertEqual(filter.apply(to: all).map(\.id), [3, 2, 1])
     }
 
+    func testEveryExclusionHasItsOwnReason() {
+        let cases: [(PullRequestItem, CandidateExclusion?)] = [
+            (item(), nil),
+            (item(ciStatus: nil), nil),
+            (item(ciStatus: .pending), nil),
+            (item(mergeableState: "unknown"), nil),
+            (item(state: "closed"), .closed),
+            (item(authorLogin: "myuser"), .mine),
+            (item(hasMyActivity: true), .reviewedByMe),
+            (item(hasMyComments: true), .reviewedByMe),
+            (item(myApprovalStatus: .lost), .reviewedByMe),
+            (item(approvalDate: .now), .reviewedByMe),
+            (item(hasCurrentHeadReviewByMe: true), .reviewedByMe),
+            (item(authorLogin: "dependabot[bot]"), .rules),
+            (item(title: "WIP: changes"), .rules),
+            (item(labels: [GitHubLabel(name: "Hold")]), .rules),
+            (item(draft: true), .draft),
+            (item(changesRequestedOnCurrentHead: true), .changesRequested),
+            (item(mergeableState: "dirty"), .conflicts),
+            (item(ciStatus: .failure), .failedCI),
+            (item(ciStatus: .error), .failedCI)
+        ]
+        for (index, (item, expected)) in cases.enumerated() {
+            XCTAssertEqual(item.exclusion(draftFilter: .readyOnly), expected, "Caso \(index)")
+            XCTAssertEqual(item.isCandidate, expected == nil, "Caso \(index)")
+        }
+        XCTAssertEqual(item().exclusion(draftFilter: .draftOnly), .notDraft)
+        XCTAssertNil(item(draft: true).exclusion(draftFilter: .draftOnly))
+        XCTAssertNil(item(draft: true).exclusion(draftFilter: .all))
+    }
+
+    func testTheHiddenSummaryCountsEachPullRequestOnce() {
+        let all = [
+            item(number: 1),
+            item(number: 2, ciStatus: .failure),
+            item(number: 3, ciStatus: .error, authorLogin: "ana"),
+            item(number: 4, mergeableState: "dirty", ciStatus: .failure),   // solo por conflictos
+            item(number: 5, title: "WIP: login"),
+            // En otra pestaña: no están ocultas.
+            item(number: 6, authorLogin: "myuser"),
+            item(number: 7, hasMyComments: true)
+        ]
+        var filter = CandidateFilter()
+        XCTAssertEqual(filter.hiddenSummary(in: all), "4 ocultas: 2 por CI, 1 por conflictos, 1 por reglas")
+        XCTAssertNil(filter.hiddenSummary(in: [all[0], all[5], all[6]]))
+
+        // Buscar una PR concreta dice por qué no aparece.
+        filter.titlePrefix = "login"
+        XCTAssertTrue(filter.apply(to: all).isEmpty)
+        XCTAssertEqual(filter.hiddenSummary(in: all), "1 oculta: 1 por reglas")
+
+        filter = CandidateFilter()
+        filter.author = "ana"
+        XCTAssertEqual(filter.hiddenSummary(in: all), "1 oculta: 1 por CI")
+    }
+
     func testTheRecommendedOrderPutsTheBestScoreFirstAndBreaksTiesByAge() {
         let d1 = Date(timeIntervalSince1970: 1_000)
         let d2 = Date(timeIntervalSince1970: 2_000)

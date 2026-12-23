@@ -8,6 +8,26 @@ enum MyApprovalStatus: Equatable {
     case lost
 }
 
+/// Motivo por el que una PR no aparece en «Para revisar».
+enum CandidateExclusion: CaseIterable {
+    case closed, mine, reviewedByMe
+    case rules, draft, notDraft, changesRequested, conflicts, failedCI
+
+    /// «por CI», para el resumen de ocultas. Es nil si la PR no está oculta, sino en
+    /// otra pestaña (o ya no está abierta).
+    var summary: String? {
+        switch self {
+        case .closed, .mine, .reviewedByMe: nil
+        case .rules: "por reglas"
+        case .draft: "por draft"
+        case .notDraft: "por no ser draft"
+        case .changesRequested: "por cambios pedidos"
+        case .conflicts: "por conflictos"
+        case .failedCI: "por CI"
+        }
+    }
+}
+
 enum ConflictStatus: Equatable {
     case conflicts, clean, unconfirmed
 
@@ -327,22 +347,24 @@ struct PullRequestItem: Identifiable {
     }
 
     func isCandidate(draftFilter: DraftFilter) -> Bool {
-        let matchesDraft: Bool
-        switch draftFilter {
-        case .readyOnly: matchesDraft = !pullRequest.draft
-        case .draftOnly: matchesDraft = pullRequest.draft
-        case .all: matchesDraft = true
-        }
-        guard isUnreviewedOpenPullRequest,
-              matchesDraft,
-              !hasConflicts,
-              pullRequest.ciStatus != .failure,
-              pullRequest.ciStatus != .error,
-              !hasCurrentHeadReviewByMe,
-              !changesRequestedOnCurrentHead,
-              approvalDate == nil,
-              !Self.isBlocked(pullRequest, rules: rules) else { return false }
-        return true
+        exclusion(draftFilter: draftFilter) == nil
+    }
+
+    /// Por qué no está en «Para revisar», o nil si está. Un solo motivo por PR: el
+    /// primero que se cumple, de lo que menos a lo que más puede cambiar por sí solo.
+    func exclusion(draftFilter: DraftFilter) -> CandidateExclusion? {
+        if pullRequest.state != "open" { return .closed }
+        if isMine { return .mine }
+        if hasMyActivity || hasMyComments || myApprovalStatus != .none
+            || hasCurrentHeadReviewByMe || approvalDate != nil { return .reviewedByMe }
+        if rules.ignoredAuthors.contains(pullRequest.user.login.lowercased())
+            || Self.isBlocked(pullRequest, rules: rules) { return .rules }
+        if draftFilter == .readyOnly && pullRequest.draft { return .draft }
+        if draftFilter == .draftOnly && !pullRequest.draft { return .notDraft }
+        if changesRequestedOnCurrentHead { return .changesRequested }
+        if hasConflicts { return .conflicts }
+        if pullRequest.ciStatus == .failure || pullRequest.ciStatus == .error { return .failedCI }
+        return nil
     }
 
     var isCandidate: Bool {

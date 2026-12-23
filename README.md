@@ -22,7 +22,9 @@ La ventana se abre ocupando todo el espacio disponible de la pantalla.
   conflictos, CI fallido, títulos WIP y etiquetas de bloqueo. Ordena primero las
   más antiguas; el orden **Recomendadas** pone arriba las que más conviene revisar,
   según tamaño, review solicitada, reviews humanas, CI, antigüedad y commits
-  posteriores a reviews previas (en empate, primero la más antigua).
+  posteriores a reviews previas (en empate, primero la más antigua). Un resumen
+  dice cuántas PR no aparecen y por qué («12 ocultas: 5 por CI, 4 por conflictos…»);
+  si buscas una por su título, dice su motivo.
 - **Mergeadas**: todas las PR mergeadas en una rama, agrupadas por mes de
   merge. Arriba se elige la rama (por defecto `develop`; el desplegable ofrece solo
   `develop` y las ramas `release/*`) y el autor (por defecto tú, o

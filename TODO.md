@@ -32,7 +32,7 @@ En este orden, un commit por punto. Los puntos abiertos de «Debilidades» y «R
 - [x] **9. Contadores en la barra lateral.** Número de PR en Comentadas, Mis PR y Para revisar. Mergeadas no lleva, porque se carga por partes.
 - [x] **10. Recordar filtros y orden** al cerrar la app, por pestaña. Al cambiar de repositorio se reinician, como ahora.
   - Hecho cuando: hay tests de guardar, leer y de datos guardados no válidos.
-- [ ] **11. Explicar por qué una PR no aparece en «Para revisar».** Un resumen como «12 ocultas: 5 por CI, 4 por conflictos, 3 por reglas», con un solo motivo por PR. `isCandidate` debe usar esa misma lógica, para que no se contradigan.
+- [x] **11. Explicar por qué una PR no aparece en «Para revisar».** Un resumen como «12 ocultas: 5 por CI, 4 por conflictos, 3 por reglas», con un solo motivo por PR. `isCandidate` debe usar esa misma lógica, para que no se contradigan.
   - Hecho cuando: hay tests de cada motivo.
 - [ ] **12. Actualización automática en segundo plano.** Sin bloquear la ventana (el bloqueo queda para «Actualizar»), con intervalo configurable y opción de desactivarla. Si falla, conserva los datos; respeta los límites de GitHub.
   - Hecho cuando: hay tests de cuándo toca actualizar y cuándo no.

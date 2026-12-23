@@ -190,6 +190,22 @@ struct CandidateFilter: Equatable, Codable {
         return sort(filtered)
     }
 
+    /// «12 ocultas: 5 por CI, 4 por conflictos, 3 por reglas», o nil si no hay.
+    /// Cuenta solo las que cumplen el autor, el milestone y el título elegidos: así,
+    /// buscar una PR que no aparece dice por qué.
+    func hiddenSummary(in items: [PullRequestItem]) -> String? {
+        let reasons = items
+            .filter { matchesAuthor($0.pullRequest) && matchesMilestone($0.pullRequest) && matchesTitle($0.pullRequest) }
+            .compactMap { $0.exclusion(draftFilter: draftFilter)?.summary }
+        guard !reasons.isEmpty else { return nil }
+        let detail = Dictionary(grouping: reasons) { $0 }
+            .map { (reason: $0.key, count: $0.value.count) }
+            .sorted { ($1.count, $0.reason) < ($0.count, $1.reason) }
+            .map { "\($0.count) \($0.reason)" }
+            .joined(separator: ", ")
+        return "\(reasons.count) \(reasons.count == 1 ? "oculta" : "ocultas"): \(detail)"
+    }
+
     func applyToCommented(to items: [PullRequestItem]) -> [PullRequestItem] {
         let filtered = items.filter { item in
             item.belongsInCommented

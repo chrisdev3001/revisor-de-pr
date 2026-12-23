@@ -77,6 +77,8 @@ struct PullRequestFilterBar: View {
     /// Solo «Comentadas»: cuántas PR hay de cada tipo que se puede poner arriba.
     var lostApprovalCount: Int?
     var myTurnCount: Int?
+    /// Solo «Para revisar»: cuántas PR no aparecen y por qué.
+    var hiddenSummary: String?
     /// «Aprobadas» lo oculta: una PR mergeada nunca está en draft.
     var showsDraftFilter = true
     /// «Mis PR» lo oculta: todas son del mismo autor.
@@ -243,6 +245,13 @@ struct PullRequestFilterBar: View {
             }
 
             HStack(spacing: 10) {
+                if let hiddenSummary {
+                    Label(hiddenSummary, systemImage: "eye.slash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .help("PR abiertas que no aparecen en «Para revisar». No cuenta las tuyas ni las que están en Comentadas. Busca una por su título para saber su motivo.")
+                }
                 if let myTurnCount {
                     PriorityToggle(
                         icon: "arrow.triangle.2.circlepath",
